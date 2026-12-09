@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
 export type PrompterTextCase = 'original' | 'uppercase' | 'lowercase';
 
@@ -17,6 +17,9 @@ export interface PrompterDraft {
   updatedAt: string;
 }
 
+/** seconds: números na tela antes de rolar · dots: linhas com um ponto no início do texto · off: sem contagem */
+export type PrompterCountdownMode = 'seconds' | 'dots' | 'off';
+
 export interface PrompterSettings {
   fontSize: number; // in pixels (e.g. 24 to 96)
   speed: number; // 1 to 100
@@ -27,6 +30,10 @@ export interface PrompterSettings {
   mirrorHorizontal: boolean;
   forceLandscape: boolean; // girar 90 graus / modo paisagem em celulares
   rotationAngle?: number; // ângulo de rotação (0 ou 90)
+  showReadingGuide: boolean; // faixa fixa na altura dos olhos
+  countdownMode: PrompterCountdownMode;
+  countdownCount: number; // segundos (modo 'seconds') ou linhas de ponto (modo 'dots')
+  showTimeRemaining: boolean; // contador "faltam" durante a leitura
 }
 
 const STORAGE_KEYS = {
@@ -38,9 +45,9 @@ const STORAGE_KEYS = {
 
 const DEFAULT_PRESETS: PrompterPreset[] = [
   { id: 'preset-padrao', name: 'Padrão Estúdio', fontSize: 52, speed: 28, isPreferred: true },
-  { id: 'preset-reels', name: 'Reels Dinâmico', fontSize: 46, speed: 36, isPreferred: false },
-  { id: 'preset-calmo', name: 'Leitura Pausada', fontSize: 58, speed: 22, isPreferred: false },
 ];
+
+const RETIRED_PRESET_IDS = ['preset-reels', 'preset-calmo'];
 
 const DEFAULT_SETTINGS: PrompterSettings = {
   fontSize: typeof window !== 'undefined' && window.innerWidth < 768 ? 38 : 52,
@@ -52,6 +59,10 @@ const DEFAULT_SETTINGS: PrompterSettings = {
   mirrorHorizontal: false,
   forceLandscape: false,
   rotationAngle: 0,
+  showReadingGuide: true,
+  showTimeRemaining: true,
+  countdownMode: 'seconds',
+  countdownCount: 3,
 };
 
 function loadInitialPresets(): PrompterPreset[] {
@@ -60,7 +71,13 @@ function loadInitialPresets(): PrompterPreset[] {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
-        return parsed;
+        // Remove os presets de fábrica antigos; mantém o padrão e os criados pela pessoa
+        const kept = parsed.filter((p: PrompterPreset) => !RETIRED_PRESET_IDS.includes(p.id));
+        if (kept.length === 0) return DEFAULT_PRESETS;
+        if (!kept.some((p: PrompterPreset) => p.isPreferred)) {
+          kept[0] = { ...kept[0], isPreferred: true };
+        }
+        return kept;
       }
     }
   } catch {
@@ -115,11 +132,23 @@ export function usePrompterStorage() {
   });
 
   // Salvar texto atual sempre que mudar
+  // Momento do último salvamento automático do texto (null = ainda não editado nesta sessão)
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const lastWrittenTextRef = useRef(text);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.TEXT, text);
+      setSaveFailed(false);
+      // Só marca "salvo" quando o texto realmente mudou (ignora o carregamento inicial)
+      if (lastWrittenTextRef.current !== text) {
+        lastWrittenTextRef.current = text;
+        setLastSavedAt(Date.now());
+      }
     } catch {
-      // Silenciar erro de cota
+      // Cota cheia ou armazenamento bloqueado: avisa na tela em vez de perder o texto em silêncio
+      setSaveFailed(true);
     }
   }, [text]);
 
@@ -263,6 +292,8 @@ export function usePrompterStorage() {
   return {
     text,
     setText,
+    lastSavedAt,
+    saveFailed,
     settings,
     updateSetting,
     presets,

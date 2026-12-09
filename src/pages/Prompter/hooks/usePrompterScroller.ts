@@ -18,6 +18,10 @@ interface UsePrompterScrollerProps {
   onTriggerControls?: () => void;
 }
 
+
+/** Altura (fração da tela, a partir do topo) onde a linha ativa é posicionada. Usada também pela marca de leitura. */
+export const getGuideRatio = (isLandscape: boolean): number => (isLandscape ? 0.33 : 0.36);
+
 export const usePrompterScroller = ({
   mode,
   isPlaying,
@@ -114,7 +118,7 @@ export const usePrompterScroller = ({
     if (lineEls.length === 0) return [];
 
     const isLandscape = forceLandscape || rotationAngle === 90 || rotationAngle === 270;
-    const guideRatio = isLandscape ? 0.33 : 0.36;
+    const guideRatio = getGuideRatio(isLandscape);
     const guideOffset = scroller.clientHeight * guideRatio;
     const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 

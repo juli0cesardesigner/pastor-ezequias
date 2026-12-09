@@ -174,37 +174,6 @@ export function getCoordinatesForCity(cityName: string): { lat: number; lng: num
 
 // =================== SERVIÇOS DE PERSISTÊNCIA NO NEON DB ===================
 
-let isTableInitialized = false;
-
-/**
- * Garante que a tabela `campaign_visitas` exista no banco Neon DB
- */
-export async function ensureVisitasTable(): Promise<void> {
-  if (isTableInitialized) return;
-  try {
-    await sql`
-      CREATE TABLE IF NOT EXISTS campaign_visitas (
-        id SERIAL PRIMARY KEY,
-        city VARCHAR(100) NOT NULL,
-        contact_name VARCHAR(255) NOT NULL,
-        status VARCHAR(20) NOT NULL DEFAULT 'pendente',
-        phone VARCHAR(50),
-        role VARCHAR(100),
-        address TEXT,
-        notes TEXT,
-        visit_date VARCHAR(30),
-        latitude DOUBLE PRECISION NOT NULL,
-        longitude DOUBLE PRECISION NOT NULL,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-    isTableInitialized = true;
-  } catch (err) {
-    console.error('Erro ao inicializar tabela campaign_visitas no Neon DB:', err);
-  }
-}
-
 /**
  * Leitura de cache local para renderização instantânea sem flash
  */
@@ -254,7 +223,6 @@ function mapRowToVisita(row: any): Visita {
  */
 export async function fetchAllVisitas(): Promise<Visita[]> {
   try {
-    await ensureVisitasTable();
     const rows = await sql`
       SELECT *
       FROM campaign_visitas
@@ -274,7 +242,6 @@ export async function fetchAllVisitas(): Promise<Visita[]> {
  * Cria uma nova visita no Neon DB
  */
 export async function createVisita(input: VisitaInput): Promise<Visita> {
-  await ensureVisitasTable();
 
   try {
     const rows = await sql`
@@ -331,7 +298,6 @@ export async function createVisita(input: VisitaInput): Promise<Visita> {
  * Cria múltiplas visitas em lote no Neon DB e atualiza o cache local
  */
 export async function createBatchVisitas(inputs: VisitaInput[]): Promise<Visita[]> {
-  await ensureVisitasTable();
   if (!inputs || inputs.length === 0) return [];
 
   const createdList: Visita[] = [];
@@ -396,7 +362,6 @@ export async function createBatchVisitas(inputs: VisitaInput[]): Promise<Visita[
 
  */
 export async function updateVisita(id: number, input: Partial<VisitaInput>): Promise<boolean> {
-  await ensureVisitasTable();
 
   try {
     await sql`
@@ -434,7 +399,6 @@ export async function updateVisita(id: number, input: Partial<VisitaInput>): Pro
  */
 export async function toggleVisitaStatus(id: number, currentStatus: VisitStatus): Promise<VisitStatus> {
   const nextStatus: VisitStatus = currentStatus === 'visitado' ? 'pendente' : 'visitado';
-  await ensureVisitasTable();
 
   try {
     await sql`
@@ -460,7 +424,6 @@ export async function toggleVisitaStatus(id: number, currentStatus: VisitStatus)
  * Exclui uma visita pelo ID
  */
 export async function deleteVisita(id: number): Promise<boolean> {
-  await ensureVisitasTable();
 
   try {
     await sql`

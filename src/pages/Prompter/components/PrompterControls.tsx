@@ -17,7 +17,6 @@ import {
   Check,
   FlipHorizontal,
   FlipVertical,
-  Wifi,
   Star,
   Trash2,
   Clock,
@@ -46,8 +45,6 @@ interface PrompterControlsProps {
   onToggleFullscreen: () => void;
   visible: boolean;
   estimatedSpeechTime?: string;
-  onOpenP2PModal?: () => void;
-  isP2PConnected?: boolean;
   onOpenRemoteModal?: () => void;
   isRemoteConnected?: boolean;
   currentLine?: number;
@@ -83,8 +80,6 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
   onToggleFullscreen,
   visible,
   estimatedSpeechTime,
-  onOpenP2PModal,
-  isP2PConnected,
   maxSafeFontSize,
   onShowWarning,
 }) => {
@@ -839,13 +834,8 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
               <div className="setting-control-row">
                 <div className="setting-label-row">
                   <span className="setting-title">
-                    <Contrast size={16} /> Cor e Contraste (OLED Pro)
+                    <Contrast size={16} /> Cor do Texto
                   </span>
-                  {settings.textColor === 'contrast-21' && (
-                    <span className="contrast-badge-pill" title="Proporção matemática máxima de contraste WCAG AAA">
-                      ⚡ 21:1 Máximo
-                    </span>
-                  )}
                 </div>
                 <div className="color-presets-grid">
                   <button
@@ -854,22 +844,18 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                       settings.textColor === 'contrast-21' ? 'active' : ''
                     }`}
                     onClick={() => onUpdateSetting('textColor', 'contrast-21')}
-                    title="Branco 100% sobre Preto Puro (21:1 Proporção Máxima WCAG AAA)"
                   >
                     <span className="color-dot color-contrast-21" />
-                    <span className="color-btn-title">Branco 21:1</span>
-                    <span className="color-btn-sub">Máx. Contraste</span>
+                    <span className="color-btn-title">Branco</span>
                   </button>
 
                   <button
                     type="button"
                     className={`color-preset-btn ${settings.textColor === 'yellow-hiviz' ? 'active' : ''}`}
                     onClick={() => onUpdateSetting('textColor', 'yellow-hiviz')}
-                    title="Amarelo Neon Hi-Viz (19.5:1 Alto Contraste)"
                   >
                     <span className="color-dot color-yellow-hiviz" />
-                    <span className="color-btn-title">Amarelo Hi-Vis</span>
-                    <span className="color-btn-sub">19.5:1 Neon</span>
+                    <span className="color-btn-title">Amarelo</span>
                   </button>
 
                   <button
@@ -879,7 +865,6 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                   >
                     <span className="color-dot color-amber" />
                     <span className="color-btn-title">Âmbar</span>
-                    <span className="color-btn-sub">Estúdio Pro</span>
                   </button>
 
                   <button
@@ -889,7 +874,6 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                   >
                     <span className="color-dot color-cyan" />
                     <span className="color-btn-title">Ciano</span>
-                    <span className="color-btn-sub">Azul Suave</span>
                   </button>
 
                   <button
@@ -899,7 +883,6 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                   >
                     <span className="color-dot color-white" />
                     <span className="color-btn-title">Branco Suave</span>
-                    <span className="color-btn-sub">Padrão</span>
                   </button>
                 </div>
               </div>
@@ -925,6 +908,59 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                 </div>
               </div>
 
+              {/* Contagem regressiva antes de rolar */}
+              <div className="setting-control-row">
+                <div className="setting-label-row">
+                  <span className="setting-title">Contagem Regressiva</span>
+                </div>
+                <div className="align-presets-row countdown-mode-row">
+                  {([
+                    ['seconds', 'Segundos'],
+                    ['dots', 'Pontos'],
+                    ['off', 'Desligada'],
+                  ] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`align-btn ${settings.countdownMode === mode ? 'active' : ''}`}
+                      onClick={() => onUpdateSetting('countdownMode', mode)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {settings.countdownMode !== 'off' && (
+                  <div className="align-presets-row countdown-count-row">
+                    <button
+                      type="button"
+                      className="align-btn"
+                      onClick={() => onUpdateSetting('countdownCount', Math.max(1, settings.countdownCount - 1))}
+                      aria-label="Diminuir contagem"
+                    >
+                      −
+                    </button>
+                    <span className="countdown-count-value">
+                      {settings.countdownCount} {settings.countdownMode === 'seconds' ? 's' : settings.countdownCount === 1 ? 'ponto' : 'pontos'}
+                    </span>
+                    <button
+                      type="button"
+                      className="align-btn"
+                      onClick={() => onUpdateSetting('countdownCount', Math.min(10, settings.countdownCount + 1))}
+                      aria-label="Aumentar contagem"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+                <p className="setting-desc">
+                  {settings.countdownMode === 'seconds'
+                    ? 'Números na tela antes de começar e ao retomar.'
+                    : settings.countdownMode === 'dots'
+                    ? 'Uma linha com um ponto para cada número, no início do texto. A rolagem já começa andando.'
+                    : 'Começa a rolar na hora.'}
+                </p>
+              </div>
+
               {/* Espelhamento Horizontal (vidro óptico) */}
               <div className="setting-toggle-row">
                 <div>
@@ -941,42 +977,36 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                 </label>
               </div>
 
-              {/* Conexão / Pareamento com Operador Remoto */}
-              {onOpenP2PModal && (
-                <div className="setting-action-row" style={{ marginTop: '0.5rem', paddingTop: '1rem', borderTop: '1px solid #27272a' }}>
-                  <div style={{ marginBottom: '0.6rem' }}>
-                    <span className="setting-title" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <Wifi size={16} className={isP2PConnected ? 'text-emerald-400' : 'text-amber'} />
-                      Operador Remoto (P2P)
-                    </span>
-                    <p className="setting-desc">Conecte um notebook ou tablet para operar à distância</p>
-                  </div>
-                  <button
-                    type="button"
-                    className={`prompter-btn-secondary full-width ${isP2PConnected ? 'is-connected' : ''}`}
-                    onClick={() => {
-                      onOpenP2PModal();
-                      setShowSettingsDrawer(false);
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '0.5rem',
-                      padding: '0.65rem 1rem',
-                      borderRadius: '0.5rem',
-                      border: isP2PConnected ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid #3f3f46',
-                      background: isP2PConnected ? 'rgba(16, 185, 129, 0.12)' : '#18181b',
-                      color: isP2PConnected ? '#34d399' : '#f4f4f5',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Wifi size={16} className={isP2PConnected ? 'text-emerald-400' : 'text-amber'} />
-                    <span>{isP2PConnected ? 'Operador Ativo (Configurar)' : 'Parear Operador'}</span>
-                  </button>
+              <div className="setting-toggle-row">
+                <div>
+                  <span className="setting-title">Marca de Leitura</span>
+                  <p className="setting-desc">Faixa fixa na altura dos olhos</p>
                 </div>
-              )}
+                <label className="toggle-switch">
+                  <input
+                    type="checkbox"
+                    checked={settings.showReadingGuide}
+                    onChange={(e) => onUpdateSetting('showReadingGuide', e.target.checked)}
+                  />
+                  <span className="toggle-slider" />
+                </label>
+              </div>
+
+              <div className="setting-toggle-row">
+                <div>
+                  <span className="setting-title">Tempo Restante</span>
+                  <p className="setting-desc">Mostra quanto falta durante a leitura</p>
+                </div>
+                <label className="toggle-switch">
+                  <input
+                    type="checkbox"
+                    checked={settings.showTimeRemaining}
+                    onChange={(e) => onUpdateSetting('showTimeRemaining', e.target.checked)}
+                  />
+                  <span className="toggle-slider" />
+                </label>
+              </div>
+
             </div>
 
             <div className="drawer-footer">

@@ -82,10 +82,11 @@ export function getNotifiedCache(): Record<string, number> {
 /**
  * Salva cache de lembretes disparados e limpa entradas com mais de 7 dias
  */
-export function saveNotifiedCache(cache: Record<string, number>): void {
+export function saveNotifiedCache(cache: Record<string, number>, now = Date.now()): void {
   if (typeof window === 'undefined') return;
   try {
-    const now = Date.now();
+    // `now` precisa ser o mesmo relógio usado para gravar os timestamps do cache,
+    // senão entradas recém-gravadas podem ser descartadas na hora como "antigas".
     const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
     const cleaned: Record<string, number> = {};
     for (const [key, timestamp] of Object.entries(cache)) {
@@ -253,7 +254,7 @@ export async function checkPendingReminders(
   }
 
   if (dispatchedCount > 0) {
-    saveNotifiedCache(notifiedCache);
+    saveNotifiedCache(notifiedCache, nowMs);
   }
 
   return dispatchedCount;

@@ -39,5 +39,9 @@ function saveBairrosPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), saveBairrosPlugin()],
+  server: {
+    // Banco: em dev, /api/* vai para o Worker local (`npm run dev:api`, porta 8787)
+    proxy: { '/api/sql': 'http://localhost:8787' },
+  },
 })
 

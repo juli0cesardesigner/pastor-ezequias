@@ -2,44 +2,8 @@ import { sql } from '../config/database';
 import { DEFAULT_WHATSAPP_NUMBER } from '../config/materials';
 import type { MaterialRequestPayload, MaterialRequestRecord, MaterialRequestStatus } from '../types/materials';
 
-export async function ensureMaterialRequestTables(): Promise<void> {
-  try {
-    await sql`
-      CREATE TABLE IF NOT EXISTS campaign_settings (
-        key VARCHAR(50) PRIMARY KEY,
-        value TEXT NOT NULL,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-
-    await sql`
-      CREATE TABLE IF NOT EXISTS material_requests (
-        id BIGSERIAL PRIMARY KEY,
-        supporter_name VARCHAR(150) NOT NULL,
-        whatsapp VARCHAR(30) NOT NULL,
-        cep VARCHAR(10) NOT NULL,
-        street VARCHAR(150) NOT NULL,
-        number VARCHAR(20) NOT NULL,
-        complement VARCHAR(100),
-        neighborhood VARCHAR(100) NOT NULL,
-        city VARCHAR(100) NOT NULL,
-        state VARCHAR(10) NOT NULL,
-        reference_point VARCHAR(200),
-        items_json JSONB NOT NULL,
-        notes TEXT,
-        status VARCHAR(30) NOT NULL DEFAULT 'pendente',
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-  } catch (err) {
-    console.warn('Aviso ao inicializar tabelas de pedidos:', err);
-  }
-}
-
 export async function createMaterialRequest(payload: MaterialRequestPayload): Promise<{ success: boolean; id?: number; error?: string }> {
   try {
-    await ensureMaterialRequestTables();
     const rows = await sql`
       INSERT INTO material_requests (
         supporter_name, whatsapp, cep, street, number, complement, 
@@ -56,7 +20,7 @@ export async function createMaterialRequest(payload: MaterialRequestPayload): Pr
         ${payload.address.city},
         ${payload.address.state},
         ${payload.address.referencePoint || null},
-        ${JSON.stringify(payload.items)}::jsonb,
+        ${JSON.stringify(payload.items)},
         ${payload.supporter.notes || null},
         'pendente'
       )
@@ -76,7 +40,6 @@ export async function createMaterialRequest(payload: MaterialRequestPayload): Pr
 
 export async function fetchMaterialRequests(statusFilter?: string): Promise<MaterialRequestRecord[]> {
   try {
-    await ensureMaterialRequestTables();
     const rows = statusFilter && statusFilter !== 'todos'
       ? await sql`
           SELECT id, supporter_name, whatsapp, cep, street, number, complement,
@@ -120,7 +83,6 @@ export async function fetchMaterialRequests(statusFilter?: string): Promise<Mate
 
 export async function updateMaterialRequestStatus(id: number, status: MaterialRequestStatus): Promise<boolean> {
   try {
-    await ensureMaterialRequestTables();
     await sql`
       UPDATE material_requests
       SET status = ${status}, updated_at = CURRENT_TIMESTAMP
@@ -135,7 +97,6 @@ export async function updateMaterialRequestStatus(id: number, status: MaterialRe
 
 export async function getCampaignSetting(key: string, defaultValue: string = ''): Promise<string> {
   try {
-    await ensureMaterialRequestTables();
     const rows = await sql`SELECT value FROM campaign_settings WHERE key = ${key} LIMIT 1;`;
     if (rows.length > 0 && rows[0]?.value) {
       return String(rows[0].value);
@@ -149,7 +110,6 @@ export async function getCampaignSetting(key: string, defaultValue: string = '')
 
 export async function saveCampaignSetting(key: string, value: string): Promise<boolean> {
   try {
-    await ensureMaterialRequestTables();
     await sql`
       INSERT INTO campaign_settings (key, value, updated_at)
       VALUES (${key}, ${value}, CURRENT_TIMESTAMP)

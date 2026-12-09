@@ -10,37 +10,17 @@ export interface CloudScript {
   updatedAt: string;
 }
 
-let isTableInitialized = false;
-
-/**
- * Garante que a tabela de roteiros do teleprompter exista no Neon DB
- */
-export async function ensurePrompterTable(): Promise<void> {
-  if (isTableInitialized) return;
-  try {
-    await sql`
-      CREATE TABLE IF NOT EXISTS teleprompter_scripts (
-        id BIGSERIAL PRIMARY KEY,
-        title VARCHAR(200) NOT NULL,
-        content TEXT NOT NULL,
-        category VARCHAR(80) NOT NULL DEFAULT 'Geral',
-        is_pinned BOOLEAN NOT NULL DEFAULT false,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-    isTableInitialized = true;
-  } catch (err) {
-    console.warn('Aviso ao inicializar tabela teleprompter_scripts:', err);
-  }
+export interface TrashedScript extends CloudScript {
+  deletedAt: string;
 }
+
+// Datas exibidas no horário de Brasília (UTC-3, sem horário de verão desde 2019)
 
 /**
  * Busca todos os roteiros salvos no banco de dados
  */
 export async function fetchCloudScripts(): Promise<CloudScript[]> {
   try {
-    await ensurePrompterTable();
     const rows = await sql`
       SELECT 
         id, 
@@ -48,9 +28,10 @@ export async function fetchCloudScripts(): Promise<CloudScript[]> {
         content, 
         category, 
         is_pinned as "isPinned", 
-        to_char(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt", 
-        to_char(updated_at, 'DD/MM/YYYY HH24:MI') as "updatedAt"
+        strftime('%d/%m/%Y %H:%M', created_at, '-3 hours') as "createdAt", 
+        strftime('%d/%m/%Y %H:%M', updated_at, '-3 hours') as "updatedAt"
       FROM teleprompter_scripts
+      WHERE deleted_at IS NULL
       ORDER BY is_pinned DESC, updated_at DESC;
     `;
 
@@ -80,7 +61,6 @@ export async function saveCloudScript(data: {
   isPinned?: boolean;
 }): Promise<CloudScript> {
   try {
-    await ensurePrompterTable();
     const finalTitle = data.title.trim() || 'Roteiro sem título';
     const finalContent = data.content.trim();
     const finalCategory = data.category?.trim() || 'Geral';
@@ -103,8 +83,8 @@ export async function saveCloudScript(data: {
           content, 
           category, 
           is_pinned as "isPinned", 
-          to_char(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt", 
-          to_char(updated_at, 'DD/MM/YYYY HH24:MI') as "updatedAt";
+          strftime('%d/%m/%Y %H:%M', created_at, '-3 hours') as "createdAt", 
+          strftime('%d/%m/%Y %H:%M', updated_at, '-3 hours') as "updatedAt";
       `;
 
       const r = rows[0];
@@ -128,8 +108,8 @@ export async function saveCloudScript(data: {
           content, 
           category, 
           is_pinned as "isPinned", 
-          to_char(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt", 
-          to_char(updated_at, 'DD/MM/YYYY HH24:MI') as "updatedAt";
+          strftime('%d/%m/%Y %H:%M', created_at, '-3 hours') as "createdAt", 
+          strftime('%d/%m/%Y %H:%M', updated_at, '-3 hours') as "updatedAt";
       `;
 
       const r = rows[0];
@@ -150,18 +130,53 @@ export async function saveCloudScript(data: {
 }
 
 /**
- * Exclui um roteiro do banco de dados
+ * Move um roteiro para a lixeira (pode ser restaurado depois)
  */
-export async function deleteCloudScript(id: number): Promise<boolean> {
-  try {
-    await ensurePrompterTable();
-    await sql`
-      DELETE FROM teleprompter_scripts
-      WHERE id = ${id};
-    `;
-    return true;
-  } catch (err) {
-    console.error('Erro ao excluir roteiro na nuvem:', err);
-    throw err;
-  }
+export async function moveCloudScriptToTrash(id: number): Promise<void> {
+  await sql`UPDATE teleprompter_scripts SET deleted_at = CURRENT_TIMESTAMP WHERE id = ${id}`;
+}
+
+/**
+ * Roteiros na lixeira, do excluído mais recentemente ao mais antigo
+ */
+export async function fetchTrashedScripts(): Promise<TrashedScript[]> {
+  const rows = await sql`
+    SELECT
+      id,
+      title,
+      content,
+      category,
+      is_pinned as "isPinned",
+      strftime('%d/%m/%Y %H:%M', created_at, '-3 hours') as "createdAt",
+      strftime('%d/%m/%Y %H:%M', updated_at, '-3 hours') as "updatedAt",
+      strftime('%d/%m/%Y %H:%M', deleted_at, '-3 hours') as "deletedAt"
+    FROM teleprompter_scripts
+    WHERE deleted_at IS NOT NULL
+    ORDER BY deleted_at DESC;
+  `;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    title: String(r.title),
+    content: String(r.content),
+    category: String(r.category || 'Geral'),
+    isPinned: Boolean(r.isPinned),
+    createdAt: String(r.createdAt),
+    updatedAt: String(r.updatedAt),
+    deletedAt: String(r.deletedAt),
+  }));
+}
+
+/**
+ * Tira um roteiro da lixeira
+ */
+export async function restoreCloudScript(id: number): Promise<void> {
+  await sql`UPDATE teleprompter_scripts SET deleted_at = NULL WHERE id = ${id}`;
+}
+
+/**
+ * Exclui definitivamente um roteiro que já está na lixeira
+ */
+export async function deleteCloudScriptForever(id: number): Promise<void> {
+  // Só apaga o que já está na lixeira: evita apagar de vez um roteiro ativo por engano
+  await sql`DELETE FROM teleprompter_scripts WHERE id = ${id} AND deleted_at IS NOT NULL`;
 }

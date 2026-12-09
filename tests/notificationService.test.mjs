@@ -321,9 +321,10 @@ test('Service Worker: sw.js includes SHOW_NOTIFICATION message listener, cache v
   const swPath = path.join(rootDir, 'public', 'sw.js');
   const content = fs.readFileSync(swPath, 'utf-8');
 
-  assert.ok(
-    content.includes("ezequias-agenda-cache-v4"),
-    'sw.js must be configured with cache v4'
+  assert.match(
+    content,
+    /const CACHE_NAME = 'ezequias-agenda-cache-v\d+'/,
+    'sw.js must define a versioned agenda cache name'
   );
   assert.ok(
     content.includes("event.data.type === 'SHOW_NOTIFICATION'"),

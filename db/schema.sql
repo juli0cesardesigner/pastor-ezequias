@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS teleprompter_scripts (
   category VARCHAR(80) NOT NULL DEFAULT 'Geral',
   is_pinned BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  deleted_at TIMESTAMP WITH TIME ZONE -- preenchido = está na lixeira
 );
 
 -- 7. Inserir Contadores e Configurações Iniciais

@@ -159,7 +159,7 @@ test('Service Worker: public/sw.js configuration', () => {
   assert.ok(fs.existsSync(swPath), 'sw.js must exist');
 
   const content = fs.readFileSync(swPath, 'utf-8');
-  assert.ok(content.includes('ezequias-agenda-cache-v4'), 'sw.js must use cache v4');
+  assert.match(content, /const CACHE_NAME = 'ezequias-agenda-cache-v\d+'/, 'sw.js must define a versioned agenda cache name');
   assert.ok(content.includes("'/?page=agenda'"), 'sw.js STATIC_ASSETS must include /?page=agenda');
   assert.ok(content.includes("'/apple-touch-icon.png'"), 'sw.js STATIC_ASSETS must include apple-touch-icon.png');
   assert.ok(content.includes("'/agenda-icon-192.png'"), 'sw.js STATIC_ASSETS must include agenda-icon-192.png');

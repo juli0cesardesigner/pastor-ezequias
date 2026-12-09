@@ -177,7 +177,7 @@ export const PrompterCloudModal: React.FC<PrompterCloudModalProps> = ({
                         type="button"
                         className="card-btn delete"
                         onClick={() => onDeleteScript(script.id, script.title)}
-                        title="Excluir da nuvem"
+                        title="Mover para a lixeira"
                       >
                         <Trash2 size={16} />
                       </button>

@@ -1,8 +1,30 @@
-import { neon } from '@neondatabase/serverless';
+/**
+ * Acesso ao banco (Cloudflare D1) pelo Worker em /api/sql.
+ *
+ * O navegador não tem credencial nenhuma: envia o texto da consulta e os valores, e o Worker
+ * só executa consultas que estejam em worker/sql-allowlist.json (gerado do código pelo
+ * `npm run sql:allowlist`, que roda junto com o build). Consulta nova = rodar o build de novo.
+ */
 
-export const NEON_DATABASE_URL =
-  'postgresql://neondb_owner:npg_f2KbGt5UxABI@ep-red-mode-ac5rnbo0.sa-east-1.aws.neon.tech/neondb?sslmode=require';
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type SqlRow = Record<string, any>;
 
-export const sql = neon(NEON_DATABASE_URL, {
-  disableWarningInBrowsers: true,
-});
+export async function sql(strings: TemplateStringsArray, ...values: unknown[]): Promise<SqlRow[]> {
+  // strings.raw é idêntico ao texto do código-fonte, que é o que o gerador da lista extrai
+  const query = strings.raw.join('?');
+  const params = values.map((v) => (v === undefined ? null : v));
+
+  const res = await fetch('/api/sql', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, params }),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`Falha no banco (${res.status}): ${detail}`);
+  }
+
+  const data = (await res.json()) as { rows: SqlRow[] };
+  return data.rows;
+}

@@ -15,100 +15,6 @@ import type {
 const LOCAL_STORAGE_EVENTS_KEY = 'pastor_ezequias_agenda_events_v1';
 const LOCAL_STORAGE_SESSION_KEY = 'pastor_ezequias_agenda_session_v1';
 
-let isTablesInitialized = false;
-
-/**
- * Garante que as tabelas de Usuários da Agenda e Eventos existam no Neon DB
- */
-export async function ensureAgendaTables(): Promise<void> {
-  if (isTablesInitialized) return;
-  try {
-    // 1. Tabela de Usuários da Agenda
-    await sql`
-      CREATE TABLE IF NOT EXISTS campaign_agenda_users (
-        id SERIAL PRIMARY KEY,
-        name VARCHAR(150) NOT NULL,
-        username VARCHAR(80) UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        role VARCHAR(80) NOT NULL DEFAULT 'Equipe',
-        is_active BOOLEAN NOT NULL DEFAULT true,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-
-    // 2. Tabela de Eventos da Agenda
-    await sql`
-      CREATE TABLE IF NOT EXISTS campaign_agenda_events (
-        id SERIAL PRIMARY KEY,
-        event_date VARCHAR(20) NOT NULL,
-        event_time VARCHAR(20) NOT NULL,
-        title VARCHAR(255) NOT NULL,
-        location TEXT NOT NULL DEFAULT '',
-        notes TEXT NOT NULL DEFAULT '',
-        status VARCHAR(30) NOT NULL DEFAULT 'pendente',
-        priority VARCHAR(20) NOT NULL DEFAULT 'media',
-        event_type VARCHAR(50) NOT NULL DEFAULT 'compromisso',
-        created_by_name VARCHAR(150) NOT NULL DEFAULT 'Equipe',
-        created_by_user_id INT,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-
-    // Garante a existência da coluna event_type caso a tabela já tenha sido criada anteriormente
-    await sql`
-      ALTER TABLE campaign_agenda_events
-      ADD COLUMN IF NOT EXISTS event_type VARCHAR(50) NOT NULL DEFAULT 'compromisso';
-    `;
-
-    // Garante a existência da tabela para salvar inscrições de Web Push
-    await sql`
-      CREATE TABLE IF NOT EXISTS campaign_agenda_push_subscriptions (
-        id SERIAL PRIMARY KEY,
-        user_id INT,
-        endpoint TEXT UNIQUE NOT NULL,
-        p256dh TEXT NOT NULL,
-        auth TEXT NOT NULL,
-        user_agent TEXT DEFAULT '',
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-
-    // Garante a existência da tabela de Pendências / Checklist
-    await sql`
-      CREATE TABLE IF NOT EXISTS campaign_agenda_tasks (
-        id SERIAL PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
-        completed BOOLEAN NOT NULL DEFAULT false,
-        assigned_date VARCHAR(20),
-        agenda_event_id INT,
-        priority VARCHAR(20) NOT NULL DEFAULT 'media',
-        notes TEXT NOT NULL DEFAULT '',
-        created_by_name VARCHAR(150) NOT NULL DEFAULT 'Equipe',
-        created_by_user_id INT,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
-
-    // 3. Verifica se existe pelo menos um usuário. Se não houver, insere o usuário padrão de coordenação
-    const existingUsers = await sql`SELECT id FROM campaign_agenda_users LIMIT 1;`;
-    if (existingUsers.length === 0) {
-      await sql`
-        INSERT INTO campaign_agenda_users (name, username, password_hash, role, is_active)
-        VALUES ('Pastor Ezequias / Coordenação', 'admin', 'ezequias2026', 'Coordenação', true)
-        ON CONFLICT (username) DO NOTHING;
-      `;
-    }
-
-    isTablesInitialized = true;
-  } catch (err) {
-    console.error('Erro ao inicializar tabelas da agenda no Neon DB:', err);
-  }
-}
-
 /* ==========================================================================
    SESSÃO DO USUÁRIO DA AGENDA (LOCAL STORAGE)
    ========================================================================== */
@@ -155,30 +61,26 @@ function mapRowToUser(row: any): AgendaUser {
  * Realiza login do membro da equipe
  */
 export async function loginAgendaUser(username: string, password: string): Promise<AgendaSessionUser> {
-  await ensureAgendaTables();
 
   const cleanUser = username.trim().toLowerCase();
   const cleanPass = password.trim();
 
+  // A senha é conferida no banco e nunca é devolvida ao navegador
   const rows = await sql`
-    SELECT id, name, username, password_hash, role, is_active
+    SELECT id, name, username, role, is_active
     FROM campaign_agenda_users
-    WHERE LOWER(username) = ${cleanUser}
+    WHERE LOWER(username) = ${cleanUser} AND password_hash = ${cleanPass}
     LIMIT 1;
   `;
 
   if (rows.length === 0) {
-    throw new Error('Usuário não encontrado.');
+    throw new Error('Usuário ou senha incorretos.');
   }
 
   const userRow = rows[0];
 
   if (!userRow.is_active) {
     throw new Error('Este usuário está desativado pela coordenação.');
-  }
-
-  if (userRow.password_hash !== cleanPass) {
-    throw new Error('Senha incorreta.');
   }
 
   const sessionUser: AgendaSessionUser = {
@@ -196,7 +98,6 @@ export async function loginAgendaUser(username: string, password: string): Promi
  * Lista todos os usuários cadastrados (para o painel Admin)
  */
 export async function fetchAllAgendaUsers(): Promise<AgendaUser[]> {
-  await ensureAgendaTables();
   try {
     const rows = await sql`
       SELECT id, name, username, role, is_active, created_at
@@ -214,7 +115,6 @@ export async function fetchAllAgendaUsers(): Promise<AgendaUser[]> {
  * Cria um novo usuário da equipe (via Admin)
  */
 export async function createAgendaUser(input: AgendaUserInput): Promise<AgendaUser> {
-  await ensureAgendaTables();
 
   const cleanName = input.name.trim();
   const cleanUser = input.username.trim().toLowerCase();
@@ -235,7 +135,6 @@ export async function createAgendaUser(input: AgendaUserInput): Promise<AgendaUs
  * Atualiza um usuário (via Admin)
  */
 export async function updateAgendaUser(id: number, input: AgendaUserInput): Promise<AgendaUser> {
-  await ensureAgendaTables();
 
   const cleanName = input.name.trim();
   const cleanUser = input.username.trim().toLowerCase();
@@ -275,7 +174,6 @@ export async function updateAgendaUser(id: number, input: AgendaUserInput): Prom
  * Alterna status ativo/inativo do usuário
  */
 export async function toggleAgendaUserActive(id: number, isActive: boolean): Promise<void> {
-  await ensureAgendaTables();
   await sql`
     UPDATE campaign_agenda_users
     SET is_active = ${isActive}, updated_at = CURRENT_TIMESTAMP
@@ -287,7 +185,6 @@ export async function toggleAgendaUserActive(id: number, isActive: boolean): Pro
  * Exclui usuário da agenda
  */
 export async function deleteAgendaUser(id: number): Promise<void> {
-  await ensureAgendaTables();
   await sql`DELETE FROM campaign_agenda_users WHERE id = ${id};`;
 }
 
@@ -334,7 +231,6 @@ export function setLocalAgendaEventsCache(events: AgendaEvent[]): void {
  * Busca todos os eventos da agenda, ordenados por data e horário
  */
 export async function fetchAllAgendaEvents(): Promise<AgendaEvent[]> {
-  await ensureAgendaTables();
   try {
     const rows = await sql`
       SELECT id, event_date, event_time, title, location, notes, status, priority,
@@ -373,7 +269,6 @@ function addYears(dateStr: string, years: number): string {
  * Cria um novo evento na agenda, suportando repetição
  */
 export async function createAgendaEvent(input: AgendaEventInput): Promise<AgendaEvent> {
-  await ensureAgendaTables();
 
   const eventType = input.eventType || 'compromisso';
   const recurrence = input.recurrence || 'none';
@@ -457,7 +352,6 @@ export async function createAgendaEvent(input: AgendaEventInput): Promise<Agenda
  * Atualiza um evento existente
  */
 export async function updateAgendaEvent(id: number, input: AgendaEventInput): Promise<AgendaEvent> {
-  await ensureAgendaTables();
 
   const eventType = input.eventType || 'compromisso';
 
@@ -500,7 +394,6 @@ export async function postponeAgendaEvent(
   reason?: string,
   postponedByName?: string
 ): Promise<AgendaEvent> {
-  await ensureAgendaTables();
 
   const currentEvents = getLocalAgendaEventsCache();
   const current = currentEvents.find((e) => e.id === id);
@@ -537,7 +430,6 @@ export async function postponeAgendaEvent(
  * Atualiza rapidamente o status de um evento
  */
 export async function updateAgendaEventStatus(id: number, status: AgendaStatus): Promise<void> {
-  await ensureAgendaTables();
 
   await sql`
     UPDATE campaign_agenda_events
@@ -554,7 +446,6 @@ export async function updateAgendaEventStatus(id: number, status: AgendaStatus):
  * Exclui um evento da agenda
  */
 export async function deleteAgendaEvent(id: number): Promise<void> {
-  await ensureAgendaTables();
 
   await sql`DELETE FROM campaign_agenda_events WHERE id = ${id};`;
 
@@ -571,7 +462,6 @@ export async function savePushSubscription(
   subscription: PushSubscription
 ): Promise<boolean> {
   try {
-    await ensureAgendaTables();
     const subJson = subscription.toJSON();
     const endpoint = subJson.endpoint;
     const p256dh = subJson.keys?.p256dh || '';
@@ -604,7 +494,6 @@ export async function savePushSubscription(
  */
 export async function removePushSubscription(endpoint: string): Promise<boolean> {
   try {
-    await ensureAgendaTables();
     await sql`
       DELETE FROM campaign_agenda_push_subscriptions
       WHERE endpoint = ${endpoint};
@@ -623,7 +512,6 @@ export async function getAllPushSubscriptions(): Promise<
   Array<{ id: number; endpoint: string; p256dh: string; auth: string }>
 > {
   try {
-    await ensureAgendaTables();
     const rows = await sql`
       SELECT id, endpoint, p256dh, auth
       FROM campaign_agenda_push_subscriptions;
@@ -684,7 +572,6 @@ export function setLocalAgendaTasksCache(tasks: AgendaTask[]): void {
  * Busca todas as pendências / checklist cadastradas
  */
 export async function fetchAllAgendaTasks(): Promise<AgendaTask[]> {
-  await ensureAgendaTables();
   try {
     const rows = await sql`
       SELECT t.id, t.title, t.completed, t.assigned_date, t.agenda_event_id,
@@ -708,7 +595,6 @@ export async function fetchAllAgendaTasks(): Promise<AgendaTask[]> {
  * Cria uma nova pendência
  */
 export async function createAgendaTask(input: AgendaTaskInput): Promise<AgendaTask> {
-  await ensureAgendaTables();
 
   const assignedDate = input.assignedDate?.trim() || null;
   const agendaEventId = input.agendaEventId || null;
@@ -780,7 +666,6 @@ export async function createAgendaTask(input: AgendaTaskInput): Promise<AgendaTa
  * Atualiza os campos de uma pendência
  */
 export async function updateAgendaTask(id: number, input: Partial<AgendaTaskInput>): Promise<AgendaTask> {
-  await ensureAgendaTables();
 
   try {
     const assignedDate = input.assignedDate !== undefined ? (input.assignedDate?.trim() || null) : undefined;
@@ -858,7 +743,6 @@ export async function toggleAgendaTaskCompleted(id: number, completed: boolean):
  * Exclui uma pendência
  */
 export async function deleteAgendaTask(id: number): Promise<void> {
-  await ensureAgendaTables();
   try {
     await sql`DELETE FROM campaign_agenda_tasks WHERE id = ${id};`;
   } catch (err) {

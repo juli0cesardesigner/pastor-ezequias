@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft,
   Bluetooth,
   Cloud,
-  Wifi,
   CloudUpload,
   Bookmark,
   Trash2,
@@ -11,10 +10,10 @@ import {
   Play,
   FileText,
   Clock,
-  Laptop,
   Star,
   Plus,
   Minus,
+  AlertCircle,
 } from 'lucide-react';
 import type { PrompterSettings, PrompterPreset, PrompterTextCase } from '../hooks/usePrompterStorage';
 import type { CloudScript } from '../../../services/prompterService';
@@ -42,15 +41,14 @@ interface PrompterEditorViewProps {
   onOpenCloudModal: () => void;
   onOpenSaveCloudModal: () => void;
   onOpenRemoteModal: () => void;
-  onOpenP2PModal: () => void;
   onToggleDraftsList: () => void;
   onClearText: () => void;
-  onOpenOperatorMode: () => void;
   // Estados de Hardware
   isRemoteConnected: boolean;
-  isP2PConnected: boolean;
   copiedNotification: string | null;
   editorTextareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  lastSavedAt: number | null;
+  saveFailed: boolean;
 }
 
 const CASE_OPTIONS: { value: PrompterTextCase; badge: string; label: string }[] = [
@@ -79,14 +77,13 @@ export const PrompterEditorView: React.FC<PrompterEditorViewProps> = ({
   onOpenCloudModal,
   onOpenSaveCloudModal,
   onOpenRemoteModal,
-  onOpenP2PModal,
   onToggleDraftsList,
   onClearText,
-  onOpenOperatorMode,
   isRemoteConnected,
-  isP2PConnected,
   copiedNotification,
   editorTextareaRef,
+  lastSavedAt,
+  saveFailed,
 }) => {
   const [showPresetForm, setShowPresetForm] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
@@ -136,18 +133,6 @@ export const PrompterEditorView: React.FC<PrompterEditorViewProps> = ({
 
             <button
               type="button"
-              className="cloud-status-pill"
-              onClick={onOpenCloudModal}
-              title="Abrir Roteiros na Nuvem"
-            >
-              <Cloud size={13} className="text-amber" />
-              <span>Nuvem ({cloudScriptsCount})</span>
-            </button>
-
-            <span className="dot-divider">•</span>
-
-            <button
-              type="button"
               className={`p2p-header-pill ${isRemoteConnected ? 'is-connected' : ''}`}
               onClick={onOpenRemoteModal}
               title="Controle Remoto Bluetooth Feelworld"
@@ -163,16 +148,6 @@ export const PrompterEditorView: React.FC<PrompterEditorViewProps> = ({
         </div>
 
         <div className="prompter-header-stats">
-          <button
-            type="button"
-            className="operator-mode-toggle-btn"
-            onClick={onOpenOperatorMode}
-            title="Abrir Deck de Operador"
-          >
-            <Laptop size={14} />
-            <span>Modo Operador</span>
-          </button>
-
           <div className="stat-pill" title="Contagem de palavras">
             <FileText size={15} />
             <span><strong>{stats.words}</strong> pal.</span>
@@ -182,6 +157,8 @@ export const PrompterEditorView: React.FC<PrompterEditorViewProps> = ({
             <Clock size={15} />
             <span><strong>{speechTime}</strong></span>
           </div>
+
+          <AutoSaveIndicator lastSavedAt={lastSavedAt} saveFailed={saveFailed} />
         </div>
       </header>
 
@@ -206,15 +183,6 @@ export const PrompterEditorView: React.FC<PrompterEditorViewProps> = ({
               >
                 <Cloud size={14} />
                 <span>Roteiros na Nuvem ({cloudScriptsCount})</span>
-              </button>
-
-              <button
-                type="button"
-                className={`action-pill-btn p2p-action-btn ${isP2PConnected ? 'is-connected' : ''}`}
-                onClick={onOpenP2PModal}
-              >
-                <Wifi size={14} className={isP2PConnected ? 'text-emerald-400' : ''} />
-                <span>{isP2PConnected ? 'Operador Conectado' : 'Parear Operador'}</span>
               </button>
 
               {text.trim().length > 0 && (
@@ -441,3 +409,39 @@ export const PrompterEditorView: React.FC<PrompterEditorViewProps> = ({
     </div>
   );
 };
+
+/** "Salvo agora / há 2 min" neste aparelho; atualiza sozinho a cada 15s */
+const AutoSaveIndicator: React.FC<{ lastSavedAt: number | null; saveFailed: boolean }> = ({
+  lastSavedAt,
+  saveFailed,
+}) => {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (lastSavedAt === null) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, [lastSavedAt]);
+
+  if (saveFailed) {
+    return (
+      <div className="stat-pill autosave-pill is-error" role="status" title="O navegador recusou salvar o texto">
+        <AlertCircle size={14} />
+        <span>Não salvo</span>
+      </div>
+    );
+  }
+  if (lastSavedAt === null) return null;
+
+  const seconds = Math.max(0, Math.round((now - lastSavedAt) / 1000));
+  const label = seconds < 30 ? 'Salvo agora' : seconds < 3600 ? `Salvo há ${Math.round(seconds / 60) || 1} min` : 'Salvo';
+
+  return (
+    <div className="stat-pill autosave-pill" role="status" title="O texto é salvo automaticamente neste aparelho">
+      <Check size={14} />
+      <span>{label}</span>
+    </div>
+  );
+};
+

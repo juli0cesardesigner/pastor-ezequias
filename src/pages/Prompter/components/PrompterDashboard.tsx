@@ -6,7 +6,6 @@ import {
   Edit,
   Trash2,
   Search,
-  Wifi,
   Bluetooth,
   Sliders,
   RefreshCw,
@@ -37,11 +36,10 @@ interface PrompterDashboardProps {
   // Conexões e Hardware
   isRemoteConnected: boolean;
   onOpenRemoteModal: () => void;
-  isP2PConnected: boolean;
-  onOpenP2PModal: () => void;
   // Rascunhos locais e ajustes
   drafts: PrompterDraft[];
   onOpenDrafts: () => void;
+  onOpenTrash: () => void;
   onOpenSettings: () => void;
   speed: number;
 }
@@ -60,10 +58,9 @@ export const PrompterDashboard: React.FC<PrompterDashboardProps> = ({
   onSearchChange,
   isRemoteConnected,
   onOpenRemoteModal,
-  isP2PConnected,
-  onOpenP2PModal,
   drafts,
   onOpenDrafts,
+  onOpenTrash,
   onOpenSettings,
   speed,
 }) => {
@@ -85,12 +82,12 @@ export const PrompterDashboard: React.FC<PrompterDashboardProps> = ({
 
           <button
             type="button"
-            className={`hw-badge-btn ${isP2PConnected ? 'connected' : ''}`}
-            onClick={onOpenP2PModal}
-            title="Conexão com Operador Remoto via QR Code"
+            className="hw-badge-btn subtle"
+            onClick={onOpenTrash}
+            title="Roteiros excluídos (podem ser restaurados)"
           >
-            <Wifi size={15} />
-            <span>{isP2PConnected ? 'Operador Pareado' : 'Parear Operador'}</span>
+            <Trash2 size={15} />
+            <span>Lixeira</span>
           </button>
 
           {drafts.length > 0 && (
@@ -232,7 +229,7 @@ export const PrompterDashboard: React.FC<PrompterDashboardProps> = ({
                         type="button"
                         className="card-action-btn delete"
                         onClick={() => onDeleteScript(script.id, script.title)}
-                        title="Excluir roteiro"
+                        title="Mover para a lixeira"
                       >
                         <Trash2 size={16} />
                       </button>

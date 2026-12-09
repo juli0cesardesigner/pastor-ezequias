@@ -4,7 +4,6 @@ import { useWakeLock } from './hooks/useWakeLock';
 import { usePrompterCloud } from './hooks/usePrompterCloud';
 import { usePrompterScroller } from './hooks/usePrompterScroller';
 import { calculateSpeechTime, calculateScriptStats } from './utils/prompterSpeechTime';
-import { p2pManager } from '../../services/prompterP2PService';
 import { feelworldBle, type RemoteActionType } from '../../services/feelworldBleService';
 import type { CloudScript } from '../../services/prompterService';
 
@@ -15,9 +14,8 @@ import { PrompterReadingView } from './components/PrompterReadingView';
 import { PrompterCloudModal } from './components/PrompterCloudModal';
 import { PrompterSaveCloudModal } from './components/PrompterSaveCloudModal';
 import { PrompterDraftsDrawer } from './components/PrompterDraftsDrawer';
-import { PrompterP2PModal } from './components/PrompterP2PModal';
 import { PrompterRemoteModal } from './components/PrompterRemoteModal';
-import { PrompterOperatorDeck } from './components/PrompterOperatorDeck';
+import { PrompterTrashDrawer } from './components/PrompterTrashDrawer';
 
 import './PrompterPage.css';
 
@@ -25,6 +23,8 @@ export const PrompterPage: React.FC = () => {
   const {
     text,
     setText,
+    lastSavedAt,
+    saveFailed,
     settings,
     updateSetting,
     presets,
@@ -50,6 +50,7 @@ export const PrompterPage: React.FC = () => {
   const [showCloudModal, setShowCloudModal] = useState(false);
   const [showSaveCloudModal, setShowSaveCloudModal] = useState(false);
   const [showDraftsList, setShowDraftsList] = useState(false);
+  const [showTrash, setShowTrash] = useState(false);
   const [draftTitleInput, setDraftTitleInput] = useState('');
   const [copiedNotification, setCopiedNotification] = useState<string | null>(null);
 
@@ -69,6 +70,23 @@ export const PrompterPage: React.FC = () => {
   isPlayingRef.current = isPlaying;
   const showCountdownRef = useRef(showCountdown);
   showCountdownRef.current = showCountdown;
+  const countdownSettingsRef = useRef(settings);
+  countdownSettingsRef.current = settings;
+
+  // Começa a rolar respeitando a contagem escolhida: números na tela (segundos) ou direto
+  // (pontos: as linhas de ponto no início do texto fazem a contagem enquanto rola; desligada: sem contagem)
+  const beginPlayback = useCallback(() => {
+    const { countdownMode, countdownCount } = countdownSettingsRef.current;
+    const useSecondsCountdown = countdownMode === 'seconds' && countdownCount > 0;
+    if (useSecondsCountdown) {
+      showCountdownRef.current = true;
+      setShowCountdown(true);
+    } else {
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+    }
+    setShowControls(false);
+  }, []);
 
   // Array de linhas do roteiro memoizado
   const scriptLines = useMemo(() => text.split('\n'), [text]);
@@ -102,12 +120,9 @@ export const PrompterPage: React.FC = () => {
       setIsPlaying(false);
       setShowControls(true);
     } else {
-      // A cada pausa, retomar inicia uma contagem regressiva de 3 segundos
-      showCountdownRef.current = true;
-      setShowCountdown(true);
-      setShowControls(false);
+      beginPlayback();
     }
-  }, []);
+  }, [beginPlayback]);
 
   const pauseReading = useCallback(() => {
     isPlayingRef.current = false;
@@ -157,34 +172,9 @@ export const PrompterPage: React.FC = () => {
   // Wake Lock durante modo leitura
   const { isLocked: isWakeLocked } = useWakeLock(mode === 'reading');
 
-  // Detecção de parâmetros de URL para Modo Operador Remoto
-  const [isOperatorMode, setIsOperatorMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('role') === 'operator' || params.get('operator') === 'true' || !!params.get('room');
-  });
-
-  const [operatorRoomCode] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    const params = new URLSearchParams(window.location.search);
-    return params.get('room') || '';
-  });
-
-  // Conexões P2P e Bluetooth
-  const [showP2PModal, setShowP2PModal] = useState(false);
-  const [p2pRoomCode, setP2pRoomCode] = useState<string | null>(null);
-  const [isP2PConnected] = useState(false);
-  const [flashAlertMessage] = useState<string | null>(null);
-
+  // Conexão Bluetooth
   const [showRemoteModal, setShowRemoteModal] = useState(false);
   const [isRemoteConnected, setIsRemoteConnected] = useState<boolean>(() => feelworldBle.isConnected());
-
-  // Host P2P
-  const handleStartHosting = useCallback(async (): Promise<string> => {
-    const code = await p2pManager.startHost(p2pRoomCode || undefined);
-    setP2pRoomCode(code);
-    return code;
-  }, [p2pRoomCode]);
 
   // Notificação toast temporária
   const showToast = useCallback((msg: string) => {
@@ -217,13 +207,11 @@ export const PrompterPage: React.FC = () => {
     isPlayingRef.current = false;
     setIsPlaying(false);
     setMode('reading');
-    showCountdownRef.current = true;
-    setShowCountdown(true);
-    setShowControls(false);
     scroller.restart();
+    beginPlayback();
     if (!feelworldBle.isConnected()) feelworldBle.tryAutoConnectSilently().catch(() => {});
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-  }, [text, scroller]);
+  }, [text, scroller, beginPlayback]);
 
   const handleRestart = useCallback(() => {
     scroller.restart();
@@ -258,13 +246,11 @@ export const PrompterPage: React.FC = () => {
     isPlayingRef.current = false;
     setIsPlaying(false);
     setMode('reading');
-    showCountdownRef.current = true;
-    setShowCountdown(true);
-    setShowControls(false);
     scroller.restart();
+    beginPlayback();
     if (!feelworldBle.isConnected()) feelworldBle.tryAutoConnectSilently().catch(() => {});
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-  }, [cloud, setText, scroller]);
+  }, [cloud, setText, scroller, beginPlayback]);
 
   const handleEditScriptFromDashboard = useCallback((script: CloudScript) => {
     cloud.setActiveCloudScript(script);
@@ -280,9 +266,12 @@ export const PrompterPage: React.FC = () => {
 
   // Exclusão com confirmação
   const handleDeleteCloudScript = useCallback(async (id: number, title: string) => {
-    if (window.confirm(`Tem certeza que deseja excluir o roteiro "${title}" da nuvem?`)) {
+    // Reversível (vai para a lixeira), então não pede confirmação
+    try {
       await cloud.removeScript(id);
-      showToast('Roteiro excluído com sucesso.');
+      showToast(`"${title}" foi para a lixeira.`);
+    } catch {
+      showToast('Não foi possível excluir. Verifique a conexão.');
     }
   }, [cloud, showToast]);
 
@@ -476,18 +465,6 @@ export const PrompterPage: React.FC = () => {
     showToast,
   ]);
 
-  // Se a rota for aberta como Operador Remoto
-  if (isOperatorMode) {
-    return (
-      <div className="prompter-operator-fullscreen-wrapper">
-        <PrompterOperatorDeck
-          initialRoomCode={operatorRoomCode}
-          onExitOperatorMode={() => setIsOperatorMode(false)}
-        />
-      </div>
-    );
-  }
-
   const estimatedSpeechTime = calculateSpeechTime(calculateScriptStats(text).words, settings.speed);
 
   return (
@@ -508,10 +485,9 @@ export const PrompterPage: React.FC = () => {
           onSearchChange={cloud.setSearchQuery}
           isRemoteConnected={isRemoteConnected}
           onOpenRemoteModal={() => setShowRemoteModal(true)}
-          isP2PConnected={isP2PConnected}
-          onOpenP2PModal={() => setShowP2PModal(true)}
           drafts={drafts}
           onOpenDrafts={() => setShowDraftsList(true)}
+          onOpenTrash={() => setShowTrash(true)}
           onOpenSettings={() => {
             setMode('editor');
           }}
@@ -541,7 +517,6 @@ export const PrompterPage: React.FC = () => {
           onOpenCloudModal={() => setShowCloudModal(true)}
           onOpenSaveCloudModal={() => setShowSaveCloudModal(true)}
           onOpenRemoteModal={() => setShowRemoteModal(true)}
-          onOpenP2PModal={() => setShowP2PModal(true)}
           onToggleDraftsList={() => setShowDraftsList((prev) => !prev)}
           onClearText={() => {
             if (window.confirm('Deseja limpar o texto da tela?')) {
@@ -549,11 +524,11 @@ export const PrompterPage: React.FC = () => {
               cloud.setActiveCloudScript(null);
             }
           }}
-          onOpenOperatorMode={() => setIsOperatorMode(true)}
           isRemoteConnected={isRemoteConnected}
-          isP2PConnected={isP2PConnected}
           copiedNotification={copiedNotification}
           editorTextareaRef={editorTextareaRef}
+          lastSavedAt={lastSavedAt}
+          saveFailed={saveFailed}
         />
       )}
 
@@ -622,10 +597,7 @@ export const PrompterPage: React.FC = () => {
           isWakeLocked={isWakeLocked}
           isRemoteConnected={isRemoteConnected}
           onOpenRemoteModal={() => setShowRemoteModal(true)}
-          isP2PConnected={isP2PConnected}
-          onOpenP2PModal={() => setShowP2PModal(true)}
           onBackToEdit={handleBackToEdit}
-          flashAlertMessage={flashAlertMessage}
           copiedNotification={copiedNotification}
           estimatedSpeechTime={estimatedSpeechTime}
         />
@@ -684,6 +656,21 @@ export const PrompterPage: React.FC = () => {
         canSave={!!text.trim()}
       />
 
+      <PrompterTrashDrawer
+        isOpen={showTrash}
+        onClose={() => setShowTrash(false)}
+        trashedScripts={cloud.trashedScripts}
+        onLoad={cloud.loadTrash}
+        onRestore={async (id) => {
+          await cloud.restoreScript(id);
+          showToast('Roteiro restaurado.');
+        }}
+        onDeleteForever={async (id) => {
+          await cloud.deleteScriptForever(id);
+          showToast('Roteiro excluído para sempre.');
+        }}
+      />
+
       {showRemoteModal && (
         <PrompterRemoteModal
           isOpen={showRemoteModal}
@@ -691,15 +678,6 @@ export const PrompterPage: React.FC = () => {
         />
       )}
 
-      {showP2PModal && (
-        <PrompterP2PModal
-          isOpen={showP2PModal}
-          onClose={() => setShowP2PModal(false)}
-          currentRoomCode={p2pRoomCode}
-          onStartHosting={handleStartHosting}
-          isConnected={isP2PConnected}
-        />
-      )}
     </div>
   );
 };

@@ -3,6 +3,8 @@ import { PrompterControls } from './PrompterControls';
 import { PrompterCountdown } from './PrompterCountdown';
 import type { PrompterSettings, PrompterPreset } from '../hooks/usePrompterStorage';
 import { calculateMaxSafeFontSize } from '../utils/prompterFontSize';
+import { calculateScriptStats, calculateSpeechTime } from '../utils/prompterSpeechTime';
+import { getGuideRatio } from '../hooks/usePrompterScroller';
 
 interface PrompterReadingViewProps {
   text: string;
@@ -46,12 +48,9 @@ interface PrompterReadingViewProps {
   isWakeLocked: boolean;
   isRemoteConnected: boolean;
   onOpenRemoteModal: () => void;
-  isP2PConnected: boolean;
-  onOpenP2PModal: () => void;
   // Navegação
   onBackToEdit: () => void;
   // Notificações
-  flashAlertMessage: string | null;
   copiedNotification: string | null;
   estimatedSpeechTime?: string;
 }
@@ -93,10 +92,7 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
   isWakeLocked,
   isRemoteConnected,
   onOpenRemoteModal,
-  isP2PConnected,
-  onOpenP2PModal,
   onBackToEdit,
-  flashAlertMessage,
   copiedNotification,
   estimatedSpeechTime,
 }) => {
@@ -126,6 +122,34 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
       : settings.textCase === 'lowercase'
       ? 'lowercase'
       : 'none';
+
+  const isLandscape =
+    settings.forceLandscape || settings.rotationAngle === 90 || settings.rotationAngle === 270;
+
+  const totalWords = useMemo(() => calculateScriptStats(text).words, [text]);
+  const [timeRemaining, setTimeRemaining] = useState(() => calculateSpeechTime(totalWords, settings.speed));
+
+  // Tempo restante proporcional ao quanto do texto já passou pela marca de leitura.
+  // Medido pela rolagem (não pela linha ativa) para descer de forma contínua mesmo em parágrafos longos.
+  // Usa offsetTop/offsetHeight, que ignoram as rotações e o espelho aplicados por CSS.
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || isInlineEditing) return;
+    const update = () => {
+      const spacer = scroller.querySelector<HTMLElement>('.prompter-spacer-top');
+      const body = scroller.querySelector<HTMLElement>('.prompter-text-body');
+      if (!spacer || !body || body.offsetHeight === 0) return;
+      const guideY = scroller.scrollTop + scroller.clientHeight * getGuideRatio(isLandscape);
+      const leadDots = scroller.querySelector<HTMLElement>('.prompter-lead-dots');
+      const bodyTop = spacer.offsetHeight + (leadDots?.offsetHeight ?? 0);
+      const progress = Math.min(1, Math.max(0, (guideY - bodyTop) / body.offsetHeight));
+      // Mesmo texto => React descarta o setState, então o scroll a 60fps não re-renderiza à toa
+      setTimeRemaining(calculateSpeechTime(Math.round(totalWords * (1 - progress)), settings.speed));
+    };
+    update();
+    scroller.addEventListener('scroll', update, { passive: true });
+    return () => scroller.removeEventListener('scroll', update);
+  }, [scrollerRef, isInlineEditing, isLandscape, totalWords, settings.speed, settings.fontSize, settings.maxWidth, settings.countdownMode, settings.countdownCount]);
 
   const handleShowWarning = (msg: string) => {
     setWarningMessage(msg);
@@ -164,14 +188,11 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
     >
       {/* Contagem Regressiva */}
       {showCountdown && (
-        <PrompterCountdown onComplete={onCountdownComplete} onCancel={onCountdownCancel} />
-      )}
-
-      {/* Alerta Flash / P2P */}
-      {flashAlertMessage && (
-        <div className="prompter-flash-banner">
-          <span>{flashAlertMessage}</span>
-        </div>
+        <PrompterCountdown
+          onComplete={onCountdownComplete}
+          onCancel={onCountdownCancel}
+          seconds={settings.countdownCount}
+        />
       )}
 
       {/* Notificação Toast */}
@@ -185,6 +206,26 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
       {warningMessage && (
         <div className="prompter-warning-banner">
           <span>{warningMessage}</span>
+        </div>
+      )}
+
+      {/* Marca de leitura: faixa fixa na mesma altura em que a rolagem posiciona a linha ativa */}
+      {settings.showReadingGuide && !isInlineEditing && (
+        <div
+          className="prompter-reading-guide"
+          style={{ top: `${getGuideRatio(isLandscape) * 100}%`, height: `${settings.fontSize * 1.5}px` }}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Tempo restante a partir da linha ativa */}
+      {settings.showTimeRemaining && !isInlineEditing && (
+        <div
+          className={`prompter-time-remaining ${settings.mirrorHorizontal ? 'is-mirrored' : ''} ${
+            showControls ? 'below-hud' : ''
+          }`}
+        >
+          faltam {timeRemaining}
         </div>
       )}
 
@@ -205,7 +246,25 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
           }}
         >
           {/* Espaçamento superior */}
-          <div className="prompter-spacer-top" />
+          {/* Altura amarrada à guia: a 1ª linha (line-height 1.5em) começa centralizada na marca.
+              Girado 90°/270°, a altura da tela é a largura do viewport (vw). */}
+          <div
+            className="prompter-spacer-top"
+            style={
+              isInlineEditing
+                ? undefined
+                : { height: `calc(${getGuideRatio(isLandscape) * 100}${isLandscape ? 'vw' : 'dvh'} - 0.75em)` }
+            }
+          />
+
+          {/* Contagem por pontos: uma linha com um ponto por número, antes do texto */}
+          {settings.countdownMode === 'dots' && !isInlineEditing && (
+            <div className="prompter-lead-dots" aria-hidden="true">
+              {Array.from({ length: settings.countdownCount }, (_, i) => (
+                <div key={i} className="prompter-lead-dot">•</div>
+              ))}
+            </div>
+          )}
 
           {isInlineEditing ? (
             <textarea
@@ -260,8 +319,6 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
         onToggleInlineEdit={() => onToggleInlineEdit()}
         isRemoteConnected={isRemoteConnected}
         onOpenRemoteModal={onOpenRemoteModal}
-        isP2PConnected={isP2PConnected}
-        onOpenP2PModal={onOpenP2PModal}
         currentLine={activeLineIndex + 1}
         totalLines={scriptLines.length}
         estimatedSpeechTime={estimatedSpeechTime}

@@ -3,10 +3,11 @@ import React, { useState, useEffect, useRef } from 'react';
 interface PrompterCountdownProps {
   onComplete: () => void;
   onCancel: () => void;
+  seconds?: number;
 }
 
-export const PrompterCountdown: React.FC<PrompterCountdownProps> = ({ onComplete, onCancel }) => {
-  const [count, setCount] = useState<number>(3);
+export const PrompterCountdown: React.FC<PrompterCountdownProps> = ({ onComplete, onCancel, seconds = 3 }) => {
+  const [count, setCount] = useState<number>(seconds);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 

@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 .agents/
 .gemini/
+
+# Wrangler: estado local (cópia do banco D1) e arquivos temporários
+.wrangler/
