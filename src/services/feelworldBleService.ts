@@ -1,12 +1,9 @@
 /**
- * Serviço de Conexão e Gerenciamento BLE para Controle Remoto FEELWORLD TP2A
+ * Conexão BLE com o controle remoto FEELWORLD TP2A (Web Bluetooth).
  *
- * Implementa arquitetura resiliente para Web Bluetooth API:
- * - Persistência transparente via navigator.bluetooth.getDevices()
- * - Watchdog com loop contínuo de reconexão automática e backoff adaptativo
- * - Suporte híbrido a watchAdvertisements() (onde disponível) e polling inteligente
- * - Idempotência total e prevenção de vazamento de listeners com AbortController
- * - Detecção e proteção contra chamadas concorrentes a targetDev.gatt.connect()
+ * Depois da primeira escolha do aparelho, o serviço fica tentando conectar sozinho enquanto o app
+ * estiver na tela: basta ligar o controle. Isso vale até o app ser fechado; para valer também depois de
+ * reabrir, o Chrome precisa expor getDevices() (chrome://flags/#enable-web-bluetooth-new-permissions-backend).
  */
 
 export const FEELWORLD_PRIMARY_SERVICE = '00001000-e619-419b-bc43-821e71a409b7';
@@ -75,13 +72,19 @@ type RemoteActionCallback = (action: RemoteActionType, details?: string) => void
 type RawPacketCallback = (bytes: number[], hex: string, actionLabel: string) => void;
 type ConnectionStateCallback = (connected: boolean, deviceName: string | null, status?: BleConnectionStatus) => void;
 
-class FeelworldBleService {
+// Conectar com o controle desligado fica pendente até ele aparecer; o limite evita uma tentativa presa para sempre
+const ATTEMPT_TIMEOUT_MS = 15000;
+const RETRY_DELAY_MS = 1000;
+const MANUAL_ATTEMPTS = 3;
+
+export class FeelworldBleService {
   private device: WebBluetoothDevice | null = null;
   private server: WebBluetoothRemoteGATTServer | null = null;
-  private isConnecting: boolean = false;
+  private attempt: Promise<void> | null = null; // tentativa em andamento (nunca há duas ao mesmo tempo)
+  private cancelAttempt: ((reason: Error) => void) | null = null;
+  private isChoosing: boolean = false; // seletor de aparelhos do navegador aberto
   private autoReconnectActive: boolean = true;
   private reconnectTimer: number | null = null;
-  private reconnectAttempt: number = 0;
   private status: BleConnectionStatus = 'disconnected';
 
   private actionListeners: Set<RemoteActionCallback> = new Set();
@@ -106,9 +109,10 @@ class FeelworldBleService {
         window.addEventListener('load', () => this.tryAutoConnectSilently(), { once: true });
       }
 
-      // Reconectar se a aba voltar a ter foco (ex: usuário desbloqueou celular ou voltou ao app)
+      // Voltou ao app (ex: desbloqueou o celular): tenta na hora, sem esperar o próximo ciclo
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && !this.isConnected() && this.autoReconnectActive) {
+        if (document.visibilityState === 'visible') {
+          this.clearRetry();
           this.tryAutoConnectSilently();
         }
       });
@@ -149,219 +153,192 @@ class FeelworldBleService {
     this.connectionListeners.forEach((cb) => cb(connected, name, this.status));
   }
 
-  /**
-   * Tenta reconectar silenciosamente usando permissões já concedidas (getDevices)
-   * Se o controle estiver em deep sleep, NÃO desiste: agenda tentativas em background.
-   */
-  public async tryAutoConnectSilently(): Promise<boolean> {
-    if (this.isConnected() || this.isConnecting) {
-      return this.isConnected();
-    }
-
-    const nav = typeof navigator !== 'undefined' ? (navigator as unknown as NavigatorWithBluetooth) : null;
-    if (!nav?.bluetooth?.getDevices) return false;
-
-    this.autoReconnectActive = true;
-    this.isConnecting = true;
-    this.notifyConnection(false, 'reconnecting');
-
-    try {
-      const knownDevices = await nav.bluetooth.getDevices();
-      if (!knownDevices || knownDevices.length === 0) {
-        this.isConnecting = false;
-        this.notifyConnection(false, 'disconnected');
-        return false;
-      }
-
-      const lastId = typeof localStorage !== 'undefined' ? localStorage.getItem('feelworld_device_id') : null;
-
-      const targetDev =
-        (lastId ? knownDevices.find((d) => d.id === lastId) : null) ||
-        knownDevices.find((d) => d.name && d.name.toUpperCase().includes('FEELWORLD')) ||
-        knownDevices[0];
-
-      if (targetDev) {
-        this.device = targetDev;
-        // Inicia escuta reativa de anúncios (wake-up por rádio) se suportado
-        this.setupAdvertisementWatch(targetDev);
-        return await this.setupDevice(targetDev);
-      }
-    } catch {
-      // Se falhou porque o controle está dormindo, NÃO desiste: agenda reconexão com watchdog
-      if (this.autoReconnectActive && this.device) {
-        this.scheduleReconnect();
-      }
-    } finally {
-      this.isConnecting = false;
-      if (!this.isConnected()) {
-        this.notifyConnection(false, this.autoReconnectActive ? 'reconnecting' : 'disconnected');
-      }
-    }
-    return false;
+  /** false = o navegador esquece o controle quando o app é fechado */
+  public canRememberDevice(): boolean {
+    return typeof (navigator as unknown as NavigatorWithBluetooth).bluetooth?.getDevices === 'function';
   }
 
-  /**
-   * Conectar via prompt nativo do usuário (primeiro pareamento)
-   */
+  /** Começa a esperar pelo controle já autorizado, sem interação. Não faz nada se já estiver esperando. */
+  public async tryAutoConnectSilently(): Promise<void> {
+    if (!this.autoReconnectActive || this.isConnected() || this.attempt || this.isChoosing || this.reconnectTimer) return;
+
+    if (!this.device && this.canRememberDevice()) {
+      const known = await (navigator as unknown as NavigatorWithBluetooth).bluetooth!.getDevices!().catch(() => []);
+      const lastId = localStorage.getItem('feelworld_device_id');
+      this.device ??= known.find((d) => d.id === lastId) ?? known.find((d) => d.name?.toUpperCase().includes('FEELWORLD')) ?? null;
+    }
+    this.retryNow();
+  }
+
+  /** Conectar pelo seletor do navegador (exige toque do usuário) */
   public async connect(): Promise<boolean> {
     if (this.isConnected()) return true;
-    if (this.isConnecting) return false;
 
-    const nav = typeof navigator !== 'undefined' ? (navigator as unknown as NavigatorWithBluetooth) : null;
-    if (!nav?.bluetooth) {
-      throw new Error('Web Bluetooth API não disponível neste navegador.');
+    const nav = navigator as unknown as NavigatorWithBluetooth;
+    if (!nav.bluetooth) {
+      throw new Error('Este navegador não tem suporte a controle Bluetooth. Use o Chrome no Android ou no computador.');
     }
 
-    this.isConnecting = true;
-    this.autoReconnectActive = true;
+    // A espera em segundo plano não pode disputar o rádio com a escolha do usuário
+    this.isChoosing = true;
+    this.clearRetry();
+    this.stopAdvertisementWatch();
+    this.dropGatt();
     this.notifyConnection(false, 'connecting');
 
     try {
-      const selectedDevice = await nav.bluetooth.requestDevice({
+      const selected = await nav.bluetooth.requestDevice({
         filters: [{ namePrefix: 'FEELWORLD' }],
         optionalServices: [FEELWORLD_PRIMARY_SERVICE],
       });
+      await this.attempt?.catch(() => {});
+      this.device = selected;
+      this.autoReconnectActive = true;
+      localStorage.setItem('feelworld_device_id', selected.id);
 
-      this.device = selectedDevice;
-      this.setupAdvertisementWatch(selectedDevice);
-      return await this.setupDevice(selectedDevice);
-    } catch (err) {
-      this.disconnect();
-      throw err;
-    } finally {
-      this.isConnecting = false;
-    }
-  }
-
-  /**
-   * Monitoramento de pacotes de anúncio Bluetooth (wake-up reativo quando o usuário aperta qualquer botão)
-   */
-  private setupAdvertisementWatch(device: WebBluetoothDevice) {
-    if (typeof device.watchAdvertisements !== 'function') {
-      return;
-    }
-
-    try {
-      if (this.adsAbortController) {
-        this.adsAbortController.abort();
+      for (let i = 1; ; i++) {
+        try {
+          await this.runAttempt(selected);
+          return true;
+        } catch (err) {
+          if (i >= MANUAL_ATTEMPTS) throw err;
+          await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+        }
       }
-      this.adsAbortController = new AbortController();
-
-      device
-        .watchAdvertisements({ signal: this.adsAbortController.signal })
-        .then(() => {
-          device.addEventListener(
-            'advertisementreceived',
-            async () => {
-              if (!this.isConnected() && !this.isConnecting && this.autoReconnectActive) {
-                await this.setupDevice(device).catch(() => {});
-              }
-            },
-            { signal: this.adsAbortController?.signal }
-          );
-        })
-        .catch(() => {
-          // Ignora silenciosamente se o navegador rejeitar watchAdvertisements
-        });
-    } catch {
-      // Fallback seguro se não suportado
+    } finally {
+      this.isChoosing = false;
+      // Cancelou ou falhou: volta a esperar pelo controle conhecido, se houver
+      if (!this.isConnected()) this.scheduleReconnect();
     }
   }
 
-  /**
-   * Configuração interna do GATT Server, Characteristics e Limpeza Idempotente de Listeners
-   */
-  private async setupDevice(deviceToConnect: WebBluetoothDevice): Promise<boolean> {
-    this.device = deviceToConnect;
+  /** Uma tentativa completa. Se falhar em qualquer etapa, derruba o que ficou pela metade. */
+  private runAttempt(device: WebBluetoothDevice): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      this.cancelAttempt = reject;
+      timer = setTimeout(() => reject(new Error('O controle não respondeu. Ligue-o e aguarde.')), ATTEMPT_TIMEOUT_MS);
+    });
+    this.attempt = Promise.race([this.setupDevice(device), timeout])
+      .catch((err) => {
+        this.dropGatt();
+        throw err;
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.cancelAttempt = null;
+        this.attempt = null;
+      });
+    return this.attempt;
+  }
 
-    if (typeof localStorage !== 'undefined' && deviceToConnect.id) {
-      localStorage.setItem('feelworld_device_id', deviceToConnect.id);
+  /** Cancela conexão aberta ou pendente e descarta seus listeners */
+  private dropGatt() {
+    this.connectionAbortController?.abort();
+    this.connectionAbortController = null;
+    this.cancelAttempt?.(new Error('Tentativa cancelada.'));
+    this.server = null;
+    try {
+      this.device?.gatt?.disconnect();
+    } catch {
+      // Já estava desconectado
     }
+  }
 
-    // Limpa event listeners anteriores para evitar acúmulo e disparos em duplicidade
-    if (this.connectionAbortController) {
-      this.connectionAbortController.abort();
-    }
-    this.connectionAbortController = new AbortController();
-    const { signal } = this.connectionAbortController;
+  private clearRetry() {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
 
-    // Listener para reconexão automática se o controle adormecer ou perder sinal
-    deviceToConnect.addEventListener(
+  private stopAdvertisementWatch() {
+    this.adsAbortController?.abort();
+    this.adsAbortController = null;
+  }
+
+  /** Onde há suporte, o anúncio do controle ao ser ligado dispara a conexão na hora */
+  private startAdvertisementWatch(device: WebBluetoothDevice) {
+    if (this.adsAbortController || typeof device.watchAdvertisements !== 'function') return;
+    const controller = new AbortController();
+    this.adsAbortController = controller;
+    device.addEventListener(
+      'advertisementreceived',
+      () => {
+        if (this.attempt || this.isChoosing) return;
+        this.stopAdvertisementWatch();
+        this.retryNow();
+      },
+      { signal: controller.signal }
+    );
+    device.watchAdvertisements({ signal: controller.signal }).catch(() => {
+      if (this.adsAbortController === controller) this.adsAbortController = null;
+    });
+  }
+
+  private async setupDevice(device: WebBluetoothDevice): Promise<void> {
+    this.connectionAbortController?.abort();
+    const controller = new AbortController();
+    this.connectionAbortController = controller;
+    const { signal } = controller;
+    const ensureCurrent = () => {
+      if (signal.aborted) throw new Error('Tentativa cancelada.');
+    };
+
+    device.addEventListener(
       'gattserverdisconnected',
       () => {
         this.server = null;
-        this.notifyConnection(false, this.autoReconnectActive ? 'reconnecting' : 'disconnected');
-
-        if (this.autoReconnectActive) {
-          this.scheduleReconnect();
-        }
+        // Queda no meio da tentativa: quem trata é o catch de runAttempt
+        if (!this.attempt) this.scheduleReconnect();
       },
       { signal }
     );
 
-    const gattServer = await deviceToConnect.gatt?.connect();
-    if (!gattServer) {
-      throw new Error('Falha ao conectar no GATT Server.');
-    }
-    this.server = gattServer;
+    const server = await device.gatt?.connect();
+    ensureCurrent();
+    if (!server) throw new Error('Falha ao conectar no controle.');
 
-    const primaryService = await gattServer.getPrimaryService(FEELWORLD_PRIMARY_SERVICE);
-    const chars = await primaryService.getCharacteristics();
-
+    const service = await server.getPrimaryService(FEELWORLD_PRIMARY_SERVICE);
+    const chars = await service.getCharacteristics();
     for (const char of chars) {
-      if (char.properties.notify || char.properties.indicate) {
-        await char.startNotifications();
-        char.addEventListener(
-          'characteristicvaluechanged',
-          (ev: Event) => {
-            const target = ev.target as unknown as { value?: DataView };
-            if (target?.value) {
-              this.handleIncomingData(target.value);
-            }
-          },
-          { signal }
-        );
-      }
+      if (!char.properties.notify && !char.properties.indicate) continue;
+      char.addEventListener(
+        'characteristicvaluechanged',
+        (ev: Event) => {
+          const value = (ev.target as unknown as { value?: DataView }).value;
+          if (value) this.handleIncomingData(value);
+        },
+        { signal }
+      );
+      await char.startNotifications();
     }
+    ensureCurrent();
+    if (!server.connected) throw new Error('O controle desconectou durante a conexão.');
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.reconnectAttempt = 0;
-
+    // Só conta como conectado depois que os botões já estão sendo ouvidos
+    this.server = server;
+    this.prevButtonMask = 0;
+    this.lastJoyDirection = 'NEUTRAL';
+    this.clearRetry();
+    this.stopAdvertisementWatch();
     this.notifyConnection(true);
-    return true;
   }
 
-  /**
-   * Watchdog com Polling Inteligente e Backoff Adaptativo
-   * Se o controle estiver em deep sleep, tenta reconectar a cada 3~8 segundos.
-   * Assim que o apresentador aperta qualquer botão no controle, o handshake é completado.
-   */
+  private retryNow() {
+    this.clearRetry();
+    const device = this.device;
+    if (!device || !this.autoReconnectActive || this.isConnected() || this.attempt || this.isChoosing) return;
+    this.notifyConnection(false, 'reconnecting');
+    this.runAttempt(device).catch(() => this.scheduleReconnect());
+  }
+
+  /** Espera contínua pelo controle. Com o app fora da tela, pausa; visibilitychange retoma. */
   private scheduleReconnect() {
-    if (this.reconnectTimer || !this.autoReconnectActive) return;
-
-    // Backoff adaptativo: 2.5s nas primeiras tentativas, até 6s para não sobrecarregar o rádio
-    const delay = Math.min(2500 + this.reconnectAttempt * 600, 6000);
-
-    this.reconnectTimer = window.setTimeout(async () => {
-      this.reconnectTimer = null;
-      if (!this.isConnected() && this.device && this.autoReconnectActive) {
-        this.reconnectAttempt++;
-        try {
-          if (!this.isConnecting) {
-            this.isConnecting = true;
-            await this.setupDevice(this.device);
-          }
-        } catch {
-          // Continua o loop de reconexão
-          this.scheduleReconnect();
-        } finally {
-          this.isConnecting = false;
-        }
-      }
-    }, delay);
+    const waiting = !!this.device && this.autoReconnectActive;
+    if (this.isChoosing) return;
+    this.notifyConnection(false, waiting ? 'reconnecting' : 'disconnected');
+    if (!waiting || this.reconnectTimer || document.visibilityState !== 'visible') return;
+    this.startAdvertisementWatch(this.device!);
+    this.reconnectTimer = window.setTimeout(() => this.retryNow(), RETRY_DELAY_MS);
   }
 
   /**
@@ -369,33 +346,10 @@ class FeelworldBleService {
    */
   public disconnect() {
     this.autoReconnectActive = false;
-    this.reconnectAttempt = 0;
-
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-
-    if (this.connectionAbortController) {
-      this.connectionAbortController.abort();
-      this.connectionAbortController = null;
-    }
-
-    if (this.adsAbortController) {
-      this.adsAbortController.abort();
-      this.adsAbortController = null;
-    }
-
-    if (this.server?.connected) {
-      try {
-        this.server.disconnect();
-      } catch {}
-    }
-
+    this.clearRetry();
+    this.stopAdvertisementWatch();
+    this.dropGatt();
     this.device = null;
-    this.server = null;
-    this.prevButtonMask = 0;
-    this.lastJoyDirection = 'NEUTRAL';
     this.notifyConnection(false, 'disconnected');
   }
 

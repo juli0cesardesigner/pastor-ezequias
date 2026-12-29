@@ -2847,6 +2847,7 @@
 /* Conexão BLE Bar */
 .remote-ble-connect-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -2860,6 +2861,7 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  flex: 1 1 200px;
   min-width: 0;
 }
 

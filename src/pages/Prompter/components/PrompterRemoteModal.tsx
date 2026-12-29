@@ -42,6 +42,7 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [isConnected, setIsConnected] = useState<boolean>(() => feelworldBle.isConnected());
   const [bleError, setBleError] = useState<string | null>(null);
+  const [isWaiting, setIsWaiting] = useState<boolean>(() => feelworldBle.getStatus() === 'reconnecting');
 
   // Logs em tempo real
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -77,8 +78,10 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
 
   // Monitorar conexão e pacotes do singleton feelworldBle
   useEffect(() => {
-    const unsubConn = feelworldBle.onConnectionChange((connected, name) => {
+    const unsubConn = feelworldBle.onConnectionChange((connected, name, status) => {
       setIsConnected(connected);
+      setIsWaiting(status === 'reconnecting');
+      if (connected) setBleError(null);
       setDeviceName(name);
     });
 
@@ -309,15 +312,17 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
 
             <div className="remote-ble-connect-bar">
               <div className="remote-ble-device-meta">
-                <div className={`ble-status-dot ${isConnected ? 'connected' : isConnecting ? 'connecting' : 'idle'}`} />
+                <div className={`ble-status-dot ${isConnected ? 'connected' : isConnecting || isWaiting ? 'connecting' : 'idle'}`} />
                 <div>
                   <span className="remote-ble-name">
-                    {deviceName || (isConnected ? 'FEELWORLD Conectado' : 'Nenhum dispositivo BLE conectado')}
+                    {deviceName || (isConnected ? 'FEELWORLD Conectado' : isWaiting ? 'Esperando o controle' : 'Nenhum controle conectado')}
                   </span>
                   <span className="remote-ble-sub">
                     {isConnected
                       ? 'Controle Remoto ativo e vinculado ao Teleprompter'
-                      : 'Filtro: FEELWORLD-* | Modo GAME recomendado'}
+                      : isWaiting
+                      ? 'É só ligar o controle: ele conecta sozinho'
+                      : 'Ligue o controle em modo GAME e toque em Conectar'}
                   </span>
                 </div>
               </div>
@@ -359,6 +364,14 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
                 <AlertTriangle size={15} />
                 <span>{bleError}</span>
               </div>
+            )}
+
+            {'bluetooth' in navigator && !feelworldBle.canRememberDevice() && (
+              <p className="setting-hint">
+                Para o controle conectar sozinho também depois de fechar e reabrir o app, ligue uma vez no Chrome deste
+                aparelho: abra <strong>chrome://flags/#enable-web-bluetooth-new-permissions-backend</strong>, escolha
+                Enabled e reinicie o Chrome. Depois conecte o controle mais uma vez aqui.
+              </p>
             )}
           </div>
 
