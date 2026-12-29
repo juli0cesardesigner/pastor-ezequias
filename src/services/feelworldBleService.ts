@@ -72,10 +72,12 @@ type RemoteActionCallback = (action: RemoteActionType, details?: string) => void
 type RawPacketCallback = (bytes: number[], hex: string, actionLabel: string) => void;
 type ConnectionStateCallback = (connected: boolean, deviceName: string | null, status?: BleConnectionStatus) => void;
 
-// Conectar com o controle desligado fica pendente até ele aparecer; o limite evita uma tentativa presa para sempre
-const ATTEMPT_TIMEOUT_MS = 15000;
+// O Android desiste sozinho em ~30s. Cancelar antes disso pode travar as próximas conexões do Chrome até reiniciá-lo.
+const ATTEMPT_TIMEOUT_MS = 35000;
 const RETRY_DELAY_MS = 1000;
 const MANUAL_ATTEMPTS = 3;
+const RETRIES_AFTER_SIGNAL = 2;
+const HISTORY_SIZE = 12;
 
 export class FeelworldBleService {
   private device: WebBluetoothDevice | null = null;
@@ -86,6 +88,9 @@ export class FeelworldBleService {
   private autoReconnectActive: boolean = true;
   private reconnectTimer: number | null = null;
   private status: BleConnectionStatus = 'disconnected';
+  private retriesLeft: number = 0; // novas tentativas diretas depois de o controle dar sinal
+  private history: string[] = [];
+  private historyListeners: Set<(history: string[]) => void> = new Set();
 
   private actionListeners: Set<RemoteActionCallback> = new Set();
   private rawPacketListeners: Set<RawPacketCallback> = new Set();
@@ -109,12 +114,11 @@ export class FeelworldBleService {
         window.addEventListener('load', () => this.tryAutoConnectSilently(), { once: true });
       }
 
-      // Voltou ao app (ex: desbloqueou o celular): tenta na hora, sem esperar o próximo ciclo
+      // O Chrome encerra a escuta quando o app sai da tela; ao voltar é preciso começar outra
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          this.clearRetry();
-          this.tryAutoConnectSilently();
-        }
+        this.clearRetry();
+        this.stopAdvertisementWatch();
+        if (document.visibilityState === 'visible') this.tryAutoConnectSilently();
       });
     }
   }
@@ -147,6 +151,18 @@ export class FeelworldBleService {
     return () => this.connectionListeners.delete(cb);
   }
 
+  /** Últimos acontecimentos da conexão, para descobrir no aparelho real em que etapa ela falha */
+  public onHistory(cb: (history: string[]) => void): () => void {
+    this.historyListeners.add(cb);
+    cb(this.history);
+    return () => this.historyListeners.delete(cb);
+  }
+
+  private log(message: string) {
+    this.history = [`${new Date().toLocaleTimeString('pt-BR')} ${message}`, ...this.history].slice(0, HISTORY_SIZE);
+    this.historyListeners.forEach((cb) => cb(this.history));
+  }
+
   private notifyConnection(connected: boolean, statusOverride?: BleConnectionStatus) {
     this.status = statusOverride || (connected ? 'connected' : 'disconnected');
     const name = connected ? this.device?.name || 'FEELWORLD' : null;
@@ -166,8 +182,10 @@ export class FeelworldBleService {
       const known = await (navigator as unknown as NavigatorWithBluetooth).bluetooth!.getDevices!().catch(() => []);
       const lastId = localStorage.getItem('feelworld_device_id');
       this.device ??= known.find((d) => d.id === lastId) ?? known.find((d) => d.name?.toUpperCase().includes('FEELWORLD')) ?? null;
+      if (!this.device) this.log('Nenhum controle guardado neste aparelho');
     }
-    this.retryNow();
+    if (this.canWatch()) this.scheduleReconnect();
+    else this.retryNow();
   }
 
   /** Conectar pelo seletor do navegador (exige toque do usuário) */
@@ -219,8 +237,10 @@ export class FeelworldBleService {
       this.cancelAttempt = reject;
       timer = setTimeout(() => reject(new Error('O controle não respondeu. Ligue-o e aguarde.')), ATTEMPT_TIMEOUT_MS);
     });
+    this.log('Conectando...');
     this.attempt = Promise.race([this.setupDevice(device), timeout])
       .catch((err) => {
+        this.log(`Falhou: ${err instanceof Error ? err.message : String(err)}`);
         this.dropGatt();
         throw err;
       })
@@ -255,23 +275,35 @@ export class FeelworldBleService {
     this.adsAbortController = null;
   }
 
-  /** Onde há suporte, o anúncio do controle ao ser ligado dispara a conexão na hora */
+  private canWatch(): boolean {
+    return typeof this.device?.watchAdvertisements === 'function';
+  }
+
+  /** O sinal que o controle emite ao ser ligado dispara a conexão na hora */
   private startAdvertisementWatch(device: WebBluetoothDevice) {
-    if (this.adsAbortController || typeof device.watchAdvertisements !== 'function') return;
+    if (this.adsAbortController) return;
     const controller = new AbortController();
     this.adsAbortController = controller;
     device.addEventListener(
       'advertisementreceived',
       () => {
         if (this.attempt || this.isChoosing) return;
+        this.log('Sinal do controle recebido');
         this.stopAdvertisementWatch();
+        this.retriesLeft = RETRIES_AFTER_SIGNAL;
         this.retryNow();
       },
       { signal: controller.signal }
     );
-    device.watchAdvertisements({ signal: controller.signal }).catch(() => {
-      if (this.adsAbortController === controller) this.adsAbortController = null;
-    });
+    device.watchAdvertisements!({ signal: controller.signal }).then(
+      () => this.log('Escutando: pode ligar o controle'),
+      (err) => {
+        if (this.adsAbortController !== controller) return;
+        this.log(`Escuta falhou: ${err instanceof Error ? err.message : String(err)}`);
+        this.stopAdvertisementWatch();
+        this.retryLater();
+      }
+    );
   }
 
   private async setupDevice(device: WebBluetoothDevice): Promise<void> {
@@ -287,6 +319,7 @@ export class FeelworldBleService {
       'gattserverdisconnected',
       () => {
         this.server = null;
+        this.log('Controle desconectou');
         // Queda no meio da tentativa: quem trata é o catch de runAttempt
         if (!this.attempt) this.scheduleReconnect();
       },
@@ -316,6 +349,8 @@ export class FeelworldBleService {
 
     // Só conta como conectado depois que os botões já estão sendo ouvidos
     this.server = server;
+    this.log('Conectado');
+    this.retriesLeft = 0;
     this.prevButtonMask = 0;
     this.lastJoyDirection = 'NEUTRAL';
     this.clearRetry();
@@ -337,7 +372,17 @@ export class FeelworldBleService {
     if (this.isChoosing) return;
     this.notifyConnection(false, waiting ? 'reconnecting' : 'disconnected');
     if (!waiting || this.reconnectTimer || document.visibilityState !== 'visible') return;
-    this.startAdvertisementWatch(this.device!);
+    // Conectar às cegas com o controle desligado ocupa o Bluetooth; havendo escuta, só conecta quando ele der sinal
+    if (this.canWatch() && this.retriesLeft === 0) {
+      this.startAdvertisementWatch(this.device!);
+      return;
+    }
+    if (this.retriesLeft > 0) this.retriesLeft--;
+    this.retryLater();
+  }
+
+  private retryLater() {
+    this.clearRetry();
     this.reconnectTimer = window.setTimeout(() => this.retryNow(), RETRY_DELAY_MS);
   }
 

@@ -44,6 +44,8 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
   const [bleError, setBleError] = useState<string | null>(null);
   const [isWaiting, setIsWaiting] = useState<boolean>(() => feelworldBle.getStatus() === 'reconnecting');
 
+  const [bleHistory, setBleHistory] = useState<string[]>([]);
+
   // Logs em tempo real
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [copiedLogId, setCopiedLogId] = useState<string | null>(null);
@@ -96,7 +98,10 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
       });
     });
 
+    const unsubHistory = feelworldBle.onHistory(setBleHistory);
+
     return () => {
+      unsubHistory();
       unsubConn();
       unsubRaw();
     };
@@ -364,6 +369,15 @@ export const PrompterRemoteModal: React.FC<PrompterRemoteModalProps> = ({
                 <AlertTriangle size={15} />
                 <span>{bleError}</span>
               </div>
+            )}
+
+            {bleHistory.length > 0 && (
+              <details className="setting-hint" open={!isConnected}>
+                <summary>Histórico da conexão</summary>
+                {bleHistory.map((line, i) => (
+                  <div key={`${i}-${line}`}>{line}</div>
+                ))}
+              </details>
             )}
 
             {'bluetooth' in navigator && !feelworldBle.canRememberDevice() && (

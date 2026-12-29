@@ -10,7 +10,8 @@ const setBluetooth = (bluetooth) =>
   Object.defineProperty(globalThis, 'navigator', { value: { bluetooth }, configurable: true });
 setBluetooth(undefined);
 
-const { FeelworldBleService } = await import('../src/services/feelworldBleService.ts');
+const { FeelworldBleService, feelworldBle } = await import('../src/services/feelworldBleService.ts');
+feelworldBle.disconnect(); // a instância global não pode disputar o controle simulado
 
 /** Controle simulado: desligado, connect() fica pendente até ligar ou até disconnect(), como no Chrome */
 class FakeRemote extends EventTarget {
@@ -50,6 +51,7 @@ class FakeRemote extends EventTarget {
   }
   turnOn() {
     this.on = true;
+    if (this.watching) this.dispatchEvent(new Event('advertisementreceived'));
     if (this.pending) this.accept();
   }
   turnOff() {
@@ -69,9 +71,16 @@ const advance = async (t, ms) => {
   }
 };
 
-function setup(t, { remembered = false, choose } = {}) {
+function setup(t, { remembered = false, choose, watch = false } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const remote = new FakeRemote();
+  if (watch) {
+    remote.watchAdvertisements = async ({ signal }) => {
+      remote.watching = true;
+      remote.watches = (remote.watches ?? 0) + 1;
+      signal.addEventListener('abort', () => (remote.watching = false));
+    };
+  }
   setBluetooth({
     requestDevice: choose ?? (async () => remote),
     ...(remembered ? { getDevices: async () => [remote] } : {}),
@@ -159,6 +168,39 @@ test('fora da tela não fica tentando; ao voltar conecta', async (t) => {
   remote.on = true;
   documentStub.visibilityState = 'visible';
   documentStub.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  assert.equal(ble.isConnected(), true);
+});
+
+test('com escuta, não conecta às cegas; o sinal do controle dispara a conexão, com novas tentativas', async (t) => {
+  const { ble, remote } = setup(t, { watch: true });
+  remote.on = true;
+  await ble.connect();
+  remote.turnOff();
+  await advance(t, 120_000);
+  assert.equal(remote.connects, 1);
+  assert.equal(remote.watches, 1);
+
+  remote.failServices = 2;
+  remote.turnOn();
+  await advance(t, 3000);
+  assert.equal(ble.isConnected(), true);
+  assert.equal(remote.connects, 4);
+  assert.equal(remote.watching, false);
+});
+
+test('com escuta, sair e voltar ao app recomeça a escutar', async (t) => {
+  const { ble, remote } = setup(t, { remembered: true, watch: true });
+  await flush();
+  assert.equal(remote.watching, true);
+  documentStub.visibilityState = 'hidden';
+  documentStub.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(remote.watching, false);
+  documentStub.visibilityState = 'visible';
+  documentStub.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  assert.equal(remote.watches, 2);
+  remote.turnOn();
   await flush();
   assert.equal(ble.isConnected(), true);
 });
