@@ -794,7 +794,7 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                     value={settings.fontSize}
                     onChange={(e) => {
                       const newSize = Number(e.target.value);
-                      if (maxSafeFontSize && newSize > maxSafeFontSize) {
+                      if (maxSafeFontSize && newSize > maxSafeFontSize && newSize > settings.fontSize) {
                         onShowWarning?.(
                           `⚠️ Atenção: Tamanho acima de ${maxSafeFontSize}px causará hifenização ou quebra da maior frase!`
                         );
@@ -827,6 +827,36 @@ export const PrompterControls: React.FC<PrompterControlsProps> = ({
                 />
                 <span className="setting-hint">
                   Deixe mais estreito para não desviar o olhar da câmera do celular.
+                </span>
+              </div>
+
+              {/* Margens laterais: definem onde a linha quebra */}
+              <div className="setting-control-row">
+                {(['marginLeft', 'marginRight'] as const).map((side) => {
+                  const label = side === 'marginLeft' ? 'Margem Esquerda' : 'Margem Direita';
+                  return (
+                    <React.Fragment key={side}>
+                      <div className="setting-label-row">
+                        <span className="setting-title">{label}</span>
+                        <span className="setting-value">{settings[side]}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="35"
+                        step="1"
+                        aria-label={label}
+                        value={settings[side]}
+                        onChange={(e) => onUpdateSetting(side, Number(e.target.value))}
+                        className="prompter-slider"
+                      />
+                    </React.Fragment>
+                  );
+                })}
+                <span className="setting-hint">
+                  {maxSafeFontSize && settings.fontSize > maxSafeFontSize
+                    ? `⚠️ A maior palavra não cabe nessa largura. Reduza a margem ou use fonte até ${maxSafeFontSize}px.`
+                    : 'Aumente para as linhas quebrarem antes da borda da tela.'}
                 </span>
               </div>
 

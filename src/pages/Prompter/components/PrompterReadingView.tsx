@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { PrompterControls } from './PrompterControls';
 import { PrompterCountdown } from './PrompterCountdown';
 import type { PrompterSettings, PrompterPreset } from '../hooks/usePrompterStorage';
@@ -100,10 +100,9 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
 
   // Calcula a largura disponível para a coluna de texto
   const containerWidth = useMemo(() => {
-    if (typeof window === 'undefined') return settings.maxWidth;
     const windowWidth = settings.forceLandscape ? window.innerHeight : window.innerWidth;
-    return Math.min(windowWidth, settings.maxWidth);
-  }, [settings.maxWidth, settings.forceLandscape]);
+    return Math.min(windowWidth, settings.maxWidth) * (1 - (settings.marginLeft + settings.marginRight) / 100);
+  }, [settings.maxWidth, settings.marginLeft, settings.marginRight, settings.forceLandscape]);
 
   // Calcula o tamanho máximo seguro de fonte para que nenhuma palavra quebre ou hifenize
   const transformedTextForMeasure = useMemo(() => {
@@ -129,6 +128,8 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
   const totalWords = useMemo(() => calculateScriptStats(text).words, [text]);
   const [timeRemaining, setTimeRemaining] = useState(() => calculateSpeechTime(totalWords, settings.speed));
 
+  const readingProgressRef = useRef(0);
+
   // Tempo restante proporcional ao quanto do texto já passou pela marca de leitura.
   // Medido pela rolagem (não pela linha ativa) para descer de forma contínua mesmo em parágrafos longos.
   // Usa offsetTop/offsetHeight, que ignoram as rotações e o espelho aplicados por CSS.
@@ -143,13 +144,14 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
       const leadDots = scroller.querySelector<HTMLElement>('.prompter-lead-dots');
       const bodyTop = spacer.offsetHeight + (leadDots?.offsetHeight ?? 0);
       const progress = Math.min(1, Math.max(0, (guideY - bodyTop) / body.offsetHeight));
+      readingProgressRef.current = progress;
       // Mesmo texto => React descarta o setState, então o scroll a 60fps não re-renderiza à toa
       setTimeRemaining(calculateSpeechTime(Math.round(totalWords * (1 - progress)), settings.speed));
     };
     update();
     scroller.addEventListener('scroll', update, { passive: true });
     return () => scroller.removeEventListener('scroll', update);
-  }, [scrollerRef, isInlineEditing, isLandscape, totalWords, settings.speed, settings.fontSize, settings.maxWidth, settings.countdownMode, settings.countdownCount]);
+  }, [scrollerRef, isInlineEditing, isLandscape, totalWords, settings.speed, settings.fontSize, settings.maxWidth, settings.marginLeft, settings.marginRight, settings.countdownMode, settings.countdownCount]);
 
   const handleShowWarning = (msg: string) => {
     setWarningMessage(msg);
@@ -159,13 +161,23 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
   };
 
   // Ajuste automático de altura da textarea de edição para ocupar o espaço exato do texto
-  useEffect(() => {
-    if (isInlineEditing && inlineTextareaRef.current) {
-      const el = inlineTextareaRef.current;
-      el.style.height = 'auto';
-      el.style.height = `${Math.max(el.scrollHeight, window.innerHeight * 0.7)}px`;
-    }
-  }, [isInlineEditing, text]);
+  useLayoutEffect(() => {
+    const el = inlineTextareaRef.current;
+    const scroller = scrollerRef.current;
+    if (!isInlineEditing || !el || !scroller) return;
+    // Encolher para medir zera a rolagem; sem restaurar, o navegador joga a linha editada para o pé da tela
+    const justEntered = !el.style.height;
+    const scrollTop = scroller.scrollTop;
+    el.style.height = 'auto';
+    const textHeight = el.scrollHeight;
+    el.style.height = `${Math.max(textHeight, window.innerHeight * 0.7)}px`;
+    // Ao entrar, mantém na altura da marca de leitura o mesmo trecho que estava sendo lido
+    scroller.scrollTop = justEntered
+      ? (scroller.querySelector<HTMLElement>('.prompter-spacer-top')?.offsetHeight ?? 0) +
+        readingProgressRef.current * textHeight -
+        scroller.clientHeight * getGuideRatio(isLandscape)
+      : scrollTop;
+  }, [isInlineEditing, isLandscape, text, inlineTextareaRef, scrollerRef, settings.fontSize, settings.maxWidth, settings.marginLeft, settings.marginRight, settings.textCase]);
 
   return (
     <div
@@ -239,6 +251,8 @@ export const PrompterReadingView: React.FC<PrompterReadingViewProps> = ({
           className="prompter-text-column"
           style={{
             maxWidth: `${settings.maxWidth}px`,
+            paddingLeft: `calc(1.5rem + min(100%, ${settings.maxWidth}px) * ${settings.marginLeft / 100})`,
+            paddingRight: `calc(1.5rem + min(100%, ${settings.maxWidth}px) * ${settings.marginRight / 100})`,
             fontSize: `${settings.fontSize}px`,
             textAlign: settings.textAlign,
             textTransform: textTransformValue,

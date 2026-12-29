@@ -1202,6 +1202,9 @@
   background: transparent !important;
   color: inherit !important;
   font-family: inherit !important;
+  font-size: inherit !important;
+  text-align: inherit !important;
+  text-transform: inherit !important;
   font-weight: 800 !important;
   line-height: 1.5 !important;
   letter-spacing: -0.01em !important;

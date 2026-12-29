@@ -12,7 +12,7 @@ export function calculateMaxSafeFontSize(
     return 64;
   }
 
-  const usableWidth = Math.max(200, containerWidth - paddingHorizontal);
+  const usableWidth = Math.max(1, containerWidth - paddingHorizontal);
 
   // Divide o texto em palavras individuais para achar a palavra mais longa
   const words = text

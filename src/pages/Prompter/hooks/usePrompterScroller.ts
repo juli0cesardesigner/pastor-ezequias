@@ -12,6 +12,8 @@ interface UsePrompterScrollerProps {
   rotationAngle?: number;
   fontSize: number;
   maxWidth: number;
+  marginLeft: number;
+  marginRight: number;
   scriptLinesCount?: number;
   onActiveLineChange?: (lineIndex: number) => void;
   onReachEnd?: () => void;
@@ -34,6 +36,8 @@ export const usePrompterScroller = ({
   rotationAngle,
   fontSize,
   maxWidth,
+  marginLeft,
+  marginRight,
   scriptLinesCount,
   onActiveLineChange,
   onReachEnd,
@@ -246,7 +250,7 @@ export const usePrompterScroller = ({
       }
     });
     return () => cancelAnimationFrame(id);
-  }, [fontSize, maxWidth, forceLandscape, rotationAngle, scriptLinesCount, computeLinePositions, mode]);
+  }, [fontSize, maxWidth, marginLeft, marginRight, forceLandscape, rotationAngle, scriptLinesCount, computeLinePositions, mode]);
 
   useEffect(() => {
     if (mode !== 'reading') return;

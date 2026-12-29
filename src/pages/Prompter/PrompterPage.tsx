@@ -159,6 +159,8 @@ export const PrompterPage: React.FC = () => {
     rotationAngle: settings.rotationAngle,
     fontSize: settings.fontSize,
     maxWidth: settings.maxWidth,
+    marginLeft: settings.marginLeft,
+    marginRight: settings.marginRight,
     scriptLinesCount: scriptLines.length,
     onActiveLineChange: setActiveLineIndex,
     onReachEnd: () => {

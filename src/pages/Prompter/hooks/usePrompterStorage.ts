@@ -24,6 +24,8 @@ export interface PrompterSettings {
   fontSize: number; // in pixels (e.g. 24 to 96)
   speed: number; // 1 to 100
   maxWidth: number; // in px (e.g. 480 to 1200)
+  marginLeft: number; // % da coluna de texto, somado ao respiro fixo de 1.5rem
+  marginRight: number;
   textColor: 'contrast-21' | 'white' | 'yellow-hiviz' | 'amber' | 'cyan';
   textAlign: 'left' | 'center';
   textCase: PrompterTextCase;
@@ -53,6 +55,8 @@ const DEFAULT_SETTINGS: PrompterSettings = {
   fontSize: typeof window !== 'undefined' && window.innerWidth < 768 ? 38 : 52,
   speed: 28,
   maxWidth: 820,
+  marginLeft: 0,
+  marginRight: 0,
   textColor: 'contrast-21',
   textAlign: 'center',
   textCase: 'original',
